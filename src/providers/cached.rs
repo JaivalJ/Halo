@@ -23,14 +23,20 @@ fn limit(value: &Value) -> Option<Limit> {
         Reading::PercentUsed(used)
     } else if let Some(remaining) = value["remaining"].as_u64() {
         Reading::CountLeft(remaining)
+    } else if let Some(credits) = value["credits"].as_f64().filter(|n| (0.0..=1.0e12).contains(n)) {
+        Reading::Credits(credits)
     } else {
         let currency = match value["currency"].as_str()? {
             "USD" => Currency::Usd,
             "CNY" => Currency::Cny,
             _ => return None,
         };
-        let cents = value["balance_minor"].as_i64().filter(|n| n.unsigned_abs() <= 1_000_000_000_000_000)?;
-        Reading::Balance(currency, cents)
+        let minor_units = |field| value[field].as_i64().filter(|n| n.unsigned_abs() <= 1_000_000_000_000_000);
+        if let Some(cents) = minor_units("balance_minor") {
+            Reading::Balance(currency, cents)
+        } else {
+            Reading::Spend(currency, minor_units("spend_minor")?)
+        }
     };
     let resets_at = value["resets_at"].as_i64().filter(|&n| (1..4_102_444_800).contains(&n));
     Some(Limit { label, reading, resets_at })
@@ -50,11 +56,26 @@ pub fn snapshot(value: &Value) -> Option<Value> {
         match limit.reading {
             Reading::PercentUsed(used) => json!({"label": limit.label, "used_percent": used, "resets_at": limit.resets_at}),
             Reading::CountLeft(left) => json!({"label": limit.label, "remaining": left, "resets_at": limit.resets_at}),
+            Reading::Credits(credits) => json!({"label": limit.label, "credits": credits, "resets_at": limit.resets_at}),
             Reading::Balance(currency, cents) => json!({"label": limit.label, "balance_minor": cents,
+                "currency": currency.code(), "resets_at": limit.resets_at}),
+            Reading::Spend(currency, cents) => json!({"label": limit.label, "spend_minor": cents,
                 "currency": currency.code(), "resets_at": limit.resets_at}),
         }
     }).collect();
     Some(json!({"updated_at": timefmt::now(), "plan": usage.plan, "limits": limits}))
+}
+
+pub fn save_file(id: &str, value: &Value) -> std::io::Result<()> {
+    let clean = snapshot(value).ok_or_else(|| std::io::Error::new(
+        std::io::ErrorKind::InvalidData, "No valid usage readings in this file",
+    ))?;
+    let path = file_path(id);
+    if let Some(directory) = path.parent() { std::fs::create_dir_all(directory)?; }
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let saved = std::fs::write(&temporary, clean.to_string()).and_then(|()| std::fs::rename(&temporary, path));
+    if saved.is_err() { let _ = std::fs::remove_file(&temporary); }
+    saved
 }
 
 pub fn web(id: &str) -> Result<Usage, String> {

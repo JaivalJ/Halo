@@ -185,8 +185,17 @@ pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
             Reading::Balance(currency, cents) => Some((currency, cents)),
             _ => None,
         });
+        let spend = p.limits.iter().find_map(|limit| match limit.reading {
+            Reading::Spend(currency, cents) => Some((currency, cents)),
+            _ => None,
+        });
+        let credits = p.limits.iter().find_map(|limit| match limit.reading {
+            Reading::Credits(credits) => Some(credits),
+            _ => None,
+        });
         let color = if p.error.is_some() { DIM } else {
-            percent.map_or(if count == Some(0) || balance.is_some_and(|(_, cents)| cents <= 0) { LOW } else { DIM }, |v| tone(p.color, v))
+            percent.map_or(if count == Some(0) || credits == Some(0.0)
+                || balance.is_some_and(|(_, cents)| cents <= 0) { LOW } else { DIM }, |v| tone(p.color, v))
         };
 
         let track = if percent.is_some() { TRACK } else { color_track(p.color) };
@@ -194,7 +203,8 @@ pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
         draw_icon(c, p.icon, p.color, ring_x, cy, 1.0);
         if !grid.compact {
             let label = percent.map(|v| format!("{v:.0}%")).or_else(|| count.map(compact_count))
-                .or_else(|| balance.map(|(currency, cents)| {
+                .or_else(|| credits.map(|credits| if credits < 10.0 { format!("{credits:.1}") } else { compact_count(credits.floor() as u64) }))
+                .or_else(|| balance.or(spend).map(|(currency, cents)| {
                     let sign = if cents < 0 { "−" } else { "" };
                     let whole = cents.unsigned_abs() / 100;
                     if whole == 0 && cents != 0 {
@@ -286,7 +296,8 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
             let (value, width) = match l.reading {
                 Reading::PercentUsed(_) => (remaining.map_or_else(|| "—".into(), |value| format!("{value:.0}%")), 48.0),
                 Reading::CountLeft(count) => (format!("{count} left"), 86.0),
-                Reading::Balance(currency, cents) => {
+                Reading::Credits(credits) => (format!("{credits:.2} left"), 130.0),
+                Reading::Balance(currency, cents) | Reading::Spend(currency, cents) => {
                     let sign = if cents < 0 { "−" } else { "" };
                     let absolute = cents.unsigned_abs();
                     (format!("{sign}{}.{:02} {}", absolute / 100, absolute % 100, currency.code()), 130.0)

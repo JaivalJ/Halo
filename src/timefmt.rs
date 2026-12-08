@@ -42,6 +42,20 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
+/// First day of the UTC month containing this timestamp.
+pub fn utc_month_start(timestamp: i64) -> (i64, String) {
+    let days = timestamp.div_euclid(86400);
+    let shifted_days = days + 719468;
+    let era = shifted_days.div_euclid(146097);
+    let day_of_era = shifted_days.rem_euclid(146097);
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let month = if march_month < 10 { march_month + 3 } else { march_month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (days_from_civil(year, month, 1) * 86400, format!("{year:04}-{month:02}-01T00:00:00Z"))
+}
+
 /// "4h 17m", "5d 3h", "12m".
 pub fn countdown(secs: i64) -> String {
     if secs <= 0 {
@@ -61,6 +75,18 @@ pub fn countdown(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starts_reporting_month_at_utc_midnight() {
+        for (timestamp, month) in [
+            ("2026-12-31T23:59:59Z", "2026-12-01T00:00:00Z"),
+            ("2027-01-01T00:00:00Z", "2027-01-01T00:00:00Z"),
+            ("2024-02-29T23:00:00Z", "2024-02-01T00:00:00Z"),
+            ("2024-03-01T00:00:00Z", "2024-03-01T00:00:00Z"),
+        ] {
+            assert_eq!(utc_month_start(parse_iso(timestamp).unwrap()), (parse_iso(month).unwrap(), month.into()));
+        }
+    }
 
     #[test]
     fn parses_iso() {

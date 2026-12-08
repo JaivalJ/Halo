@@ -37,9 +37,21 @@ Right-click the widget and choose **Settings**. Halo opens the settings page in 
 
 Browser adapters sync from signed-in pages using the existing session. Account quotas can be shared between a service’s browser, desktop, and terminal products. Halo doesn’t estimate unreported caps. Some adapters use internal provider endpoints, so a service update can temporarily interrupt sync.
 
-## Track a paid account or API balance
+## Track a paid account or developer API
 
 Find the provider under **Settings → App library → Usage setup**. Follow its key link, paste a provider key into Halo, then click **Connect with API key**. Windows encrypts the saved key for your account. Halo sends it only to the provider’s read-only usage endpoint. Existing keys supplied through Windows environment variables still work.
+
+**APIs and models** lists developer connections. Developer usage has its own billing or credits. **ChatGPT / Codex**, **Claude**, **Grok**, **DeepSeek**, and **Runway** link to their developer trackers from Usage setup, so you can display both readings. Halo reads provider-reported meters without making inference requests.
+
+### Spend and budgets
+
+- **OpenAI API** uses an organization Admin API key (`OPENAI_ADMIN_KEY`) for month-to-date API spend. [OpenAI Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+- **Anthropic API** uses a Claude Console organization Admin API key (`ANTHROPIC_ADMIN_KEY`) for month-to-date organization spend. The provider can take several hours to post new usage. [Claude Usage and Cost Analytics API](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
+- **Ideogram API** uses a key owned by an organization admin (`IDEOGRAM_API_KEY`) for month-to-date API spend. [Ideogram usage and spend](https://developer.ideogram.ai/api-reference/account/usage)
+- **OpenRouter API Key** uses a regular model key (`OPENROUTER_API_KEY`) for that key’s reported budget and monthly spend. [OpenRouter current key API](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
+- **Vercel AI Gateway** uses an AI Gateway key (`AI_GATEWAY_API_KEY`) for the team’s gateway credit balance and lifetime spend. [Vercel AI Gateway REST API](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#check-credit-balance)
+
+### Credits and allowances
 
 - **DeepSeek API** uses `DEEPSEEK_API_KEY` for its prepaid USD or CNY balance. The separate **DeepSeek** tile opens the chat product. [DeepSeek balance API](https://api-docs.deepseek.com/api/get-user-balance/)
 - **Kimi Code** uses `KIMI_CODE_API_KEY` for reported five-hour, weekly, and membership credit pools. International is the default. Set `KIMI_CODE_REGION` to `cn` for a China-region key. [Kimi Code account types](https://www.kimi.com/en/help/kimi-code/faq) · [Quota schemas](https://github.com/steipete/CodexBar/blob/main/docs/kimi.md)
@@ -48,24 +60,31 @@ Find the provider under **Settings → App library → Usage setup**. Follow its
 - **Z.ai Coding Plan** uses `ZAI_API_KEY` from its global Coding Plan. It shows five-hour, weekly, and MCP usage when reported. [Z.ai quota API](https://github.com/zai-org/zcode/blob/main/docs/coding-plan-quota-remaining-api.md)
 - **MiniMax Token Plan** uses `MINIMAX_API_KEY` and shows the five-hour and weekly percentages reported by the current Token Plan endpoint. Set `MINIMAX_REGION` to `cn` for a China-region key. [MiniMax Token Plan response fields](https://github.com/steipete/CodexBar/blob/main/Tests/CodexBarTests/MiniMaxCurrentTokenPlanResponseTests.swift)
 - **ElevenLabs** uses `ELEVENLABS_API_KEY` with subscription read access for included usage and its reset time. [ElevenLabs subscription API](https://elevenlabs.io/docs/api-reference/user/subscription/get/)
+- **xAI API** uses a Management API key (`XAI_MANAGEMENT_API_KEY`) and Team ID (`XAI_TEAM_ID`) for the prepaid credit balance. [xAI billing management API](https://docs.x.ai/developers/rest-api-reference/management/billing)
+- **Runway API** uses `RUNWAYML_API_SECRET` for the developer organization’s credit balance. [Runway developer API](https://docs.dev.runwayml.com/api/)
+- **Luma Dream Machine API** uses `LUMAAI_API_KEY` for its developer credit balance. [Dream Machine credits API](https://docs.lumalabs.ai/reference/getcredits)
+- **Stability AI API**, **Black Forest Labs API**, and **Recraft API** use `STABILITY_API_KEY`, `BFL_API_KEY`, and `RECRAFT_API_TOKEN` for available credits. [Stability AI balance](https://prod-nlb.stability.ai/docs#tag/v1user) · [Black Forest Labs credits](https://docs.bfl.ml/api-reference/get-the-users-credits) · [Recraft endpoints](https://www.recraft.ai/docs/api-reference/endpoints)
+- **fal API** uses a Readonly or Billing key (`FAL_BILLING_KEY`) for the fal credit balance. [fal Account Billing](https://fal.ai/docs/platform-apis/v1/account/billing)
+- **Tavily API**, **Firecrawl API**, **Elicit API**, and **Context7 API** use `TAVILY_API_KEY`, `FIRECRAWL_API_KEY`, `ELICIT_API_KEY`, and `CONTEXT7_API_KEY` for plan usage or remaining credits. [Tavily usage](https://docs.tavily.com/documentation/api-reference/endpoint/usage) · [Firecrawl credits](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) · [Elicit API](https://docs.elicit.com/) · [Context7 usage](https://context7.com/docs/api-reference/usage/get-api-usage)
 
-For services or plans without an automatic reading, Halo offers a shortcut and a local usage file.
+An app can have desktop, browser, and CLI clients sharing one account allowance. **Usage setup** shows the ways Halo can read the allowance, and **Click action** chooses what opens. Some developer platforms, including Perplexity and Gemini API, show usage in their own dashboards and have no built-in API connection in Halo. You can display their exported readings using a local usage file.
 
 ## Use a local usage file or add your own AI
 
-Every listed provider can use a local JSON reading. Choose **Local usage file** under the app’s **Options**, then write `%APPDATA%\Halo\usage\<id>.json`. Use the provider ID from `src/providers/catalog.rs`, or one of `claude`, `codex`, `gemini`, and `muse`. **Refresh now** in the widget’s right-click menu rereads it.
+Every listed or custom provider can use a local JSON reading. Open **Usage setup → Use a local usage file** and import your file. For ongoing updates, have a script or exporter write to the folder shown in Halo and choose **Use the script’s file**. **Refresh now** in the widget’s right-click menu rereads it.
 
 ```json
 {
   "plan": "Pro",
   "limits": [
     { "label": "Weekly", "used_percent": 25, "resets_at": 1797128520 },
-    { "label": "Research", "remaining": 12 }
+    { "label": "Research", "remaining": 12 },
+    { "label": "This month", "currency": "USD", "spend_minor": 199 }
   ]
 }
 ```
 
-`resets_at` is optional and uses Unix seconds. Each limit takes `used_percent`, `remaining`, or `balance_minor` with `currency` set to `USD` or `CNY`. Balance values are integers in cents or fen.
+`resets_at` is optional and uses Unix seconds. Each limit takes one of `used_percent`, `remaining` (a whole count), `credits` (which can be fractional), `balance_minor`, or `spend_minor`. For balance or spend, set `currency` to `USD` or `CNY` and give the amount in cents or fen.
 
 Use **App library → Add custom app** to add a website shortcut. Custom apps also support a local usage file named after their generated ID. Previously configured custom apps from `providers.json` carry over.
 
@@ -79,4 +98,4 @@ Build with stable Rust on Windows using `cargo build --release --locked`. To kee
 
 Protocol references for the browser adapters include the [Cursor current-period response](https://github.com/stablyai/orca/issues/31803) and [provider usage endpoint notes](https://github.com/finch-technology-enterprise/ai-usage-monitor-chrome#how-it-works). Gemini’s account windows are described in [Gemini Apps Help](https://support.google.com/gemini/answer/16275805).
 
-Halo is available under the [MIT license](LICENSE). Provider logos identify the respective services and belong to their owners. Most logo assets come from [Lobe Icons](https://github.com/lobehub/lobe-icons). Muse uses [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Muse_icon.svg). Bolt, Cursor, Kimi Code, NotebookLM, OpenRouter, You.com, and Z.ai use their published site icons. The [LobeHub MIT notice](assets/brands/LICENSE-LobeHub.txt) accompanies the Windows ZIP.
+Halo is available under the [MIT license](LICENSE). Provider logos identify the respective services and belong to their owners. Most logo assets come from [Lobe Icons](https://github.com/lobehub/lobe-icons). Muse uses [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Muse_icon.svg). Bolt, Context7, Cursor, Elicit, Kimi Code, NotebookLM, OpenRouter, Vercel, You.com, and Z.ai use their published site icons. The [LobeHub MIT notice](assets/brands/LICENSE-LobeHub.txt) accompanies the Windows ZIP.

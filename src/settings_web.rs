@@ -188,6 +188,9 @@ fn state() -> Value {
             "url": p.open().url,
             "api_key": providers::accounts::key_name(p.id()),
             "key_page": providers::accounts::key_page(p.id()),
+            "api_note": providers::accounts::purpose(p.id()),
+            "api_account_id": providers::accounts::account_id_label(p.id()),
+            "related_api": providers::accounts::related_api(p.id()),
             "desktop": p.open().app_id.is_some(), "cli": catalog::command(p.id()).is_some(),
         })
     }).collect();
@@ -296,7 +299,8 @@ fn check_usage(input: &Value, notify: bool) -> (&'static str, Value) {
     let prefs = Preferences::load();
     let source = prefs.provider(id).source;
     if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File)
-        || source == Source::Automatic && cli_login(id).is_some_and(|(_, ready)| ready)) {
+        || source == Source::Automatic && (cli_login(id).is_some_and(|(_, ready)| ready)
+            || providers::accounts::has_key(id))) {
         notify_widget(crate::WM_APP_REFRESH, 1);
     }
     ("200 OK", setup_state())
@@ -320,13 +324,25 @@ fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
     if source == Source::Api {
         if let Some(key) = input["key"].as_str() {
             use providers::accounts::KeyError;
-            match providers::accounts::save_key(id, key) {
+            match providers::accounts::save_key(id, key, input["account_id"].as_str()) {
                 Ok(()) => {}
                 Err(KeyError::Invalid) => return ("400 Bad Request", json!({"error":"Paste a valid API key for this provider."})),
+                Err(KeyError::AccountId) => return ("400 Bad Request", json!({"error":"Enter the team ID from your provider’s account page."})),
                 Err(KeyError::Storage) => return ("500 Internal Server Error", json!({"error":"Windows could not protect the API key."})),
             }
         } else if !providers::accounts::has_key(id) {
             return ("400 Bad Request", json!({"error":"Paste the API key from the provider’s account page."}));
+        }
+    }
+    if source == Source::File {
+        if let Some(value) = input.get("reading") {
+            if let Err(error) = providers::cached::save_file(id, value) {
+                return if error.kind() == std::io::ErrorKind::InvalidData {
+                    ("400 Bad Request", json!({"error":"The JSON file needs at least one valid usage reading."}))
+                } else {
+                    ("500 Internal Server Error", json!({"error":"Windows could not save the usage file."}))
+                };
+            }
         }
     }
     if !prefs.enabled(id) { prefs.visible.push(id.into()); }

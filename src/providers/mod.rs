@@ -27,7 +27,9 @@ pub struct Limit {
 pub enum Reading {
     PercentUsed(f64),
     CountLeft(u64),
+    Credits(f64),
     Balance(Currency, i64),
+    Spend(Currency, i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

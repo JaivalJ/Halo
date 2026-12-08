@@ -77,7 +77,8 @@ fn worker_request() -> Result<String, Error> {
     let headers: Option<Vec<_>> = data["headers"].as_array().ok_or(Error::Network)?.iter().map(|header| {
         let name = header[0].as_str()?;
         let value = header[1].as_str()?;
-        if matches!(name, "Authorization" | "anthropic-beta" | "ChatGPT-Account-Id" | "Accept" | "xi-api-key")
+        if matches!(name, "Authorization" | "anthropic-beta" | "anthropic-version" | "ChatGPT-Account-Id"
+            | "Accept" | "xi-api-key" | "x-api-key" | "Api-Key" | "x-key" | "X-Runway-Version")
             && value.is_ascii() && !value.chars().any(char::is_control) {
             Some((name, value))
         } else {

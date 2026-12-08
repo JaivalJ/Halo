@@ -86,7 +86,10 @@ async function testServer() {
   assert.equal(fresh.setup.chrome_version, null);
   assert.equal(fresh.setup.readings.gemini.sampled_at, null);
   assert.deepEqual(fresh.preferences.visible, defaults);
-  assert.equal(fresh.catalog.length, 35);
+  assert.equal(fresh.catalog.length, 51);
+  assert.equal(fresh.catalog.filter(app => app.sources.includes("api")).length, 23);
+  assert.equal(fresh.catalog.find(app => app.id === "codex").related_api, "openai-api");
+  assert.equal(fresh.catalog.find(app => app.id === "claude").related_api, "anthropic-api");
   assert.equal(fresh.catalog.find(app => app.id === "codex").name, "ChatGPT / Codex");
   assert.ok(!fresh.catalog.some(app => app.id === "chatgpt"));
   assert.equal(new Set(fresh.catalog.map(app => app.id)).size, fresh.catalog.length);
@@ -264,7 +267,7 @@ async function testBrowser(modulePath) {
     if (shot) await page.screenshot({ path: shot });
 
     await nav("App library");
-    assert.equal(await page.getByRole("button", { name: /^Usage setup for / }).count(), 35);
+    assert.equal(await page.getByRole("button", { name: /^Usage setup for / }).count(), 51);
     await page.getByText("Website shortcut · optional usage file", { exact: true }).first().waitFor();
     await page.getByText("Tracks usage through CLI or Chrome", { exact: true }).first().waitFor();
     const logos = await page.locator("#app-list .brand-art").evaluateAll(async nodes => {
@@ -284,7 +287,7 @@ async function testBrowser(modulePath) {
           art.some((channel, offset) => offset % 4 === 3 && channel > 125);
       });
     });
-    assert.deepEqual(logos, Array(35).fill(true));
+    assert.deepEqual(logos, Array(51).fill(true));
     await option("ChatGPT / Codex");
     await page.getByText(/Returns to a finished terminal session/).waitFor();
     const actions = page.getByLabel("Click action", { exact: true }).locator("option");
@@ -315,9 +318,23 @@ async function testBrowser(modulePath) {
     assert.equal(await page.getByLabel("Click action", { exact: true }).locator("[value=desktop]").count(), 0);
     await click("Usage setup for Midjourney");
     await page.getByText("Shortcut only", { exact: true }).waitFor();
-    await page.getByText("Import my own usage reading", { exact: true }).click();
+    await page.getByText("Use a local usage file", { exact: true }).click();
     await page.getByText(/usage\\midjourney\.json/).waitFor();
     assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
+    const usageInput = page.getByLabel("Import a JSON reading", { exact: true });
+    await usageInput.setInputFiles({
+      name: "usage.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({
+        secrets: "discard this",
+        limits: [{ label: "Credits", credits: 12.5 }, { label: "Spend", currency: "USD", spend_minor: 199 }],
+      })),
+    });
+    await click("Import reading");
+    await page.getByText("Reading imported. Halo will display it in the widget.", { exact: true }).waitFor();
+    assert.equal((await get("api/state")).preferences.providers.midjourney.source, "file");
+    const imported = JSON.parse(fs.readFileSync(path.join(halo, "usage", "midjourney.json")));
+    assert.equal(imported.limits[0].credits, 12.5);
+    assert.equal(imported.limits[1].spend_minor, 199);
+    assert.equal(imported.secrets, undefined);
     await nav("App library");
     await search.fill("cursor");
     assert.equal(await toggle("Cursor").isChecked(), false);
@@ -347,6 +364,28 @@ async function testBrowser(modulePath) {
     assert.ok(!JSON.stringify(apiState).includes(testKey));
     await page.getByLabel("App to connect").selectOption("poe");
     assert.equal(await page.getByRole("link", { name: "Get an API key" }).getAttribute("href"), "https://poe.com/api/keys");
+    const appToConnect = page.getByLabel("App to connect");
+    await appToConnect.selectOption("codex");
+    await click("Set up OpenAI API");
+    await page.getByText(/organization Admin API key/).waitFor();
+    assert.equal(await chromeSetup.isVisible(), false);
+    await appToConnect.selectOption("xai-api");
+    const teamId = page.getByLabel("Team ID", { exact: true });
+    const managementKey = "fixture-only-xai-management-key";
+    await key.fill(managementKey);
+    await teamId.fill("invalid/path");
+    await click("Connect with API key");
+    await page.getByText(/Enter the team ID from your provider/).waitFor();
+    assert.ok(!(await get("api/state")).preferences.visible.includes("xai-api"));
+    await teamId.fill("fixture-team_id");
+    await click("Connect with API key");
+    await page.getByText("Halo is using your API key to check xAI API usage.", { exact: true }).waitFor();
+    const xaiState = await get("api/state");
+    assert.equal(xaiState.preferences.providers["xai-api"].source, "api");
+    assert.ok(!JSON.stringify(xaiState).includes(managementKey));
+    assert.ok(!JSON.stringify(xaiState).includes("fixture-team_id"));
+    const encrypted = fs.readFileSync(path.join(halo, "account-keys", "xai-api.bin"));
+    assert.ok(!encrypted.includes(managementKey) && !encrypted.includes("fixture-team_id"));
     await nav("App library");
     await option("DeepSeek API");
     await page.getByRole("combobox", { name: "Usage source", exact: true }).selectOption("api");
@@ -389,7 +428,7 @@ async function testBrowser(modulePath) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, section);
     }
     await nav("Widget");
-    for (const id of ["Claude", "ChatGPT / Codex", "Gemini", "Muse", "DeepSeek API", "Lab notes"]) {
+    for (const id of ["Claude", "ChatGPT / Codex", "Gemini", "Muse", "DeepSeek API", "xAI API", "Midjourney", "Lab notes"]) {
       await toggle(id).click();
       await toggle(id).waitFor({ state: "hidden" });
     }

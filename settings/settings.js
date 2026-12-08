@@ -476,7 +476,8 @@ function renderInstructions() {
   }
 
   if (app.api_key) {
-    const card = connectionCard("Connect " + app.name, "Get an API key from your provider account and paste it here. Windows protects the key on this PC.");
+    const card = connectionCard("Connect " + app.name,
+      (app.api_note || "Get an API key from your provider account and paste it here.") + " Windows protects the key on this PC.");
     const state = make("p", "reading-note");
     state.id = "api-reading";
     const form = make("form", "setup-key");
@@ -489,18 +490,43 @@ function renderInstructions() {
     const label = make("label", "field", "API key");
     label.htmlFor = key.id;
     label.append(key);
+    form.append(label);
+    let accountId;
+    if (app.api_account_id) {
+      accountId = make("input", "");
+      accountId.id = "setup-account-id";
+      accountId.maxLength = 80;
+      accountId.autocomplete = "off";
+      accountId.spellcheck = false;
+      const accountLabel = make("label", "field", app.api_account_id);
+      accountLabel.htmlFor = accountId.id;
+      accountLabel.append(accountId);
+      form.append(accountLabel);
+    }
     const actions = make("div", "setup-actions");
     if (app.key_page || app.url) actions.append(connectionLink("Get an API key", app.key_page || app.url));
     const connect = make("button", "primary", "Connect with API key");
     connect.type = "submit";
     actions.append(connect);
-    form.append(label, actions);
+    form.append(actions);
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (await connectApp(app, "api", key.value.trim() || undefined)) key.value = "";
+      if (await connectApp(app, "api", key.value.trim() || undefined, accountId?.value.trim())) {
+        key.value = "";
+        if (accountId) accountId.value = "";
+      }
     });
     card.append(state, form);
     box.append(card);
+  }
+
+  if (app.related_api) {
+    const service = catalog.find(item => item.id === app.related_api);
+    if (service) {
+      const card = connectionCard("Developer API usage", "The developer account has its own billing and usage. You can display it alongside " + app.name + ".");
+      card.append(button("secondary", "Set up " + service.name, () => openConnection(service.id)));
+      box.append(card);
+    }
   }
 
   if (!reading && !cli && !app.api_key) {
@@ -510,11 +536,36 @@ function renderInstructions() {
   }
 
   const manual = make("details", "setup-manual");
-  const file = make("p", "hint", "Save your own JSON reading to ");
+  const file = make("p", "hint", "A local script or a usage exporter can write the latest readings to ");
   file.append(make("code", "", "%APPDATA%\\Halo\\usage\\" + app.id + ".json"), ".");
-  manual.append(make("summary", "", "Import my own usage reading"), file,
+  const input = make("input", "");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.id = "usage-import";
+  const fileLabel = make("label", "field", "Import a JSON reading");
+  fileLabel.htmlFor = input.id;
+  fileLabel.append(input);
+  const importReading = button("secondary", "Import reading", async () => {
+    const selected = input.files[0];
+    const result = $("setup-result");
+    if (!selected || selected.size > 32768) {
+      result.textContent = "Choose a JSON file under 32 KB.";
+      return;
+    }
+    let reading;
+    try {
+      reading = JSON.parse(await selected.text());
+    } catch {
+      result.textContent = "Halo couldn’t read the selected JSON file.";
+      return;
+    }
+    if (await connectApp(app, "file", undefined, undefined, reading)) input.value = "";
+  });
+  const actions = make("div", "setup-actions");
+  actions.append(importReading, connectionButton("Use the script’s file", app, "file", true));
+  manual.append(make("summary", "", "Use a local usage file"), file,
     make("pre", "usage-example", JSON.stringify({ limits: [{ label: "Weekly", used_percent: 25 }] }, null, 2)),
-    connectionButton("Use my usage file", app, "file", true));
+    fileLabel, actions);
   box.append(manual);
 
   if (reading || cli || app.api_key) {
@@ -577,7 +628,7 @@ async function checkConnection(refresh = false) {
   }
 }
 
-async function connectApp(app, method, key) {
+async function connectApp(app, method, key, accountId, reading) {
   if (saving) return false;
   saving = true;
   $("workspace").inert = true;
@@ -585,7 +636,7 @@ async function connectApp(app, method, key) {
   $("discard").disabled = true;
   const result = $("setup-result");
   try {
-    const data = await request("api/connect", { id: app.id, method, revision, key });
+    const data = await request("api/connect", { id: app.id, method, revision, key, account_id: accountId, reading });
     revision = data.revision;
     if (dirty) {
       if (!prefs.visible.includes(app.id)) prefs.visible.push(app.id);
@@ -606,7 +657,8 @@ async function connectApp(app, method, key) {
     } else if (method === "api") {
       result.textContent = "Halo is using your API key to check " + app.name + " usage.";
     } else if (method === "file") {
-      result.textContent = "Halo will read usage from the file shown above.";
+      result.textContent = reading ? "Reading imported. Halo will display it in the widget."
+        : "Halo will read usage from the file shown above.";
     } else {
       result.textContent = app.name + " shortcut added to your widget.";
     }

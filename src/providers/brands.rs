@@ -40,6 +40,17 @@ const BRANDS: &[(&str, &[u8])] = &[
     brand!("windsurf"),
     brand!("you"),
     brand!("zai"),
+    brand!("luma"),
+    brand!("stability"),
+    brand!("fal"),
+    brand!("vercel"),
+    brand!("tavily"),
+    brand!("firecrawl"),
+    brand!("bfl"),
+    brand!("elicit"),
+    brand!("context7"),
+    brand!("recraft"),
+    brand!("ideogram"),
 ];
 
 pub const NATIVE_SIZE: i32 = 32;
@@ -53,7 +64,22 @@ static NATIVE: NativePixels = NativePixels(*include_bytes!("../../assets/brand-p
 pub fn index(id: &str) -> Option<usize> {
     let id = match id {
         "deepseek-api" => "deepseek",
-        "codex" => "chatgpt",
+        "codex" | "openai-api" => "chatgpt",
+        "anthropic-api" => "claude",
+        "runway-api" => "runway",
+        "luma-api" => "luma",
+        "stability-api" => "stability",
+        "fal-api" => "fal",
+        "vercel-ai-gateway" => "vercel",
+        "tavily-api" => "tavily",
+        "firecrawl-api" => "firecrawl",
+        "xai-api" => "grok",
+        "bfl-api" => "bfl",
+        "openrouter-key" => "openrouter",
+        "elicit-api" => "elicit",
+        "context7-api" => "context7",
+        "recraft-api" => "recraft",
+        "ideogram-api" => "ideogram",
         _ => id,
     };
     BRANDS.iter().position(|(brand, _)| *brand == id)
@@ -67,14 +93,15 @@ pub fn icon(id: &str) -> Icon {
 
 pub fn accent(id: &str) -> u32 {
     let rgb = match id {
-        "claude" => 0xD97757,
+        "claude" | "anthropic-api" => 0xD97757,
         "codex" => 0x9A83FF,
         "muse" => 0x3B8BFF,
         "gemini" => 0x6695FF,
-        "chatgpt" => 0x36C89A,
+        "chatgpt" | "openai-api" => 0x36C89A,
         "perplexity" => 0x45BCD1,
         "copilot" => 0x779CFF,
-        "grok" | "cursor" | "v0" | "runway" | "elevenlabs" | "ollama" => 0xACB5C8,
+        "grok" | "cursor" | "v0" | "runway" | "runway-api" | "elevenlabs" | "ollama" => 0xACB5C8,
+        "luma-api" | "stability-api" => 0xBC93EB,
         "le-chat" => 0xFF9A39,
         "deepseek" | "deepseek-api" => 0x627DFF,
         "kimi" | "kimi-code" => 0x6C9CFF,
