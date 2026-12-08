@@ -122,9 +122,16 @@ function providerOptions(app, dot) {
   row.id = "options-" + app.id;
   const setting = prefs.providers[app.id] ?? {};
   const actions = ["automatic", "browser"];
-  const labels = app.id === "codex"
-    ? { ...clickLabels, browser: "Open Codex in browser", cli: "Open Codex CLI" }
-    : clickLabels;
+  const labels = { ...clickLabels };
+  if (app.id === "codex") {
+    labels.browser = "Open Codex in browser";
+    labels.cli = "Open Codex CLI";
+  }
+  if (app.id === "perplexity") {
+    labels["perplexity-app"] = "Open Perplexity desktop app";
+    labels.desktop = "Open Comet";
+    actions.push("perplexity-app");
+  }
   if (app.id === "codex") actions.push("chat");
   if (app.desktop) actions.push("desktop");
   if (app.cli) actions.push("cli");
@@ -133,13 +140,19 @@ function providerOptions(app, dot) {
   const clickNote = make("p", "source-note click-note");
   function describeClick(action) {
     if (action === "automatic") {
+      if (app.id === "perplexity") {
+        clickNote.textContent = "Opens Perplexity desktop when installed. If it’s unavailable, Halo tries Comet and then the website.";
+        return;
+      }
       const resume = ["claude", "codex"].includes(app.id) ? "Returns to a finished terminal session when available. " : "";
       const launch = app.desktop
         ? "Opens the Windows app when available and uses the website if it can’t open the app."
         : "Opens the website for this app.";
       clickNote.textContent = resume + launch;
+    } else if (action === "perplexity-app") {
+      clickNote.textContent = "Opens the official Perplexity desktop app from Microsoft Store.";
     } else if (action === "desktop") {
-      clickNote.textContent = "Opens the installed Windows app.";
+      clickNote.textContent = app.id === "perplexity" ? "Opens the installed Comet browser." : "Opens the installed Windows app.";
     } else if (action === "cli") {
       clickNote.textContent = "Starts the app’s command-line tool in a terminal.";
     } else if (action === "none") {

@@ -9,6 +9,10 @@ use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APA
 use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, MessageBoxW, MB_ICONINFORMATION, MB_OK, SW_SHOWNORMAL};
 
+mod packages;
+
+const PERPLEXITY_FAMILY: &str = "PerplexityAI.PerplexityApp_3jh4kjrg4dzr2";
+
 pub fn worker(mode: &str) -> io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command.arg(mode).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -92,6 +96,17 @@ pub fn run_provider(id: &str) {
             shell_open("cmd.exe", Some(&format!("/d /k {command}")), false);
         }
         return;
+    }
+    if id == "perplexity" && matches!(click, Click::Automatic | Click::PerplexityApp) {
+        if packages::applications(PERPLEXITY_FAMILY).into_iter()
+            .any(|app| shell_open(&format!("shell:AppsFolder\\{app}"), None, true))
+        {
+            return;
+        }
+        if click == Click::PerplexityApp {
+            message("Windows could not open Perplexity. Check that the Perplexity desktop app from Microsoft Store is installed.");
+            return;
+        }
     }
     let target = providers::all().iter().find(|p| p.id() == id).map(|p| p.open());
     if let Some(app) = target.and_then(|open| open.app_id).filter(|_| matches!(click, Click::Automatic | Click::Desktop)) {

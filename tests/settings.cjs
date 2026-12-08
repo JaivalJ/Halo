@@ -220,6 +220,18 @@ async function testBrowser(modulePath) {
     assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), false);
     await page.getByLabel("App to connect").selectOption("perplexity");
     await page.getByText(/keep working in Comet or the desktop app/).waitFor();
+    await nav("App library");
+    await option("Perplexity");
+    const perplexityClick = page.getByLabel("Click action", { exact: true });
+    assert.deepEqual(await perplexityClick.locator("option").allTextContents(), [
+      "Automatic", "Open in browser", "Open Perplexity desktop app", "Open Comet", "Do nothing",
+    ]);
+    await perplexityClick.selectOption("perplexity-app");
+    await save();
+    const perplexity = (await get("api/state")).preferences;
+    assert.equal(perplexity.providers.perplexity.click, "perplexity-app");
+    assert.equal(perplexity.providers.perplexity.source, "automatic");
+    assert.ok(!perplexity.visible.includes("perplexity"));
 
     await nav("Widget");
     await heading("Your widget").waitFor();

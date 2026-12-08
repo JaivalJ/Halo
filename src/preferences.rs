@@ -9,7 +9,7 @@ pub enum Detail { #[default] All, Hovered }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Summary { #[default] Weekly, Session, Tightest }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Click { #[default] Automatic, Browser, Chat, Desktop, Cli, None }
+pub enum Click { #[default] Automatic, Browser, Chat, Desktop, PerplexityApp, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Source { #[default] Automatic, Local, Browser, Api, File, Shortcut }
 
@@ -29,7 +29,8 @@ macro_rules! settings_values {
 settings_values!(Layout, Vertical = "vertical", Horizontal = "horizontal", Compact = "compact");
 settings_values!(Detail, All = "all", Hovered = "hovered");
 settings_values!(Summary, Weekly = "weekly", Session = "session", Tightest = "tightest");
-settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop", Cli = "cli", None = "none");
+settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop",
+    PerplexityApp = "perplexity-app", Cli = "cli", None = "none");
 settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Api = "api", File = "file", Shortcut = "shortcut");
 
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -126,6 +127,7 @@ impl Preferences {
                 let click = match Click::read(entry["click"].as_str()) {
                     Click::Browser if legacy_chat => Click::Chat,
                     Click::Chat if id != "codex" => Click::Automatic,
+                    Click::PerplexityApp if id != "perplexity" => Click::Automatic,
                     click => click,
                 };
                 let color = entry["color"].as_str().and_then(parse_color);

@@ -31,7 +31,7 @@ Right-click the widget and choose **Settings**. Halo opens the settings page in 
 - **Gemini** shows the five-hour and weekly meters Google reports for your plan. Open a signed-in Gemini chat or its Usage limits page to sync. Halo keeps the last readings across app restarts and flags them after an hour without a fresh browser sample.
 - **Muse** gets usage and reply status through the Chrome extension.
 - **Cursor** reads included usage and any separate model pools the signed-in dashboard returns.
-- **Perplexity** and **Mistral Le Chat** show the remaining counts returned for each feature. You can keep using Perplexity in Comet or the desktop app while Halo reads your signed-in Perplexity account in Chrome.
+- **Perplexity** and **Mistral Le Chat** show the remaining counts returned for each feature. In Perplexity’s **Click action**, choose the Microsoft Store desktop app, Comet, or the website. Usage readings come from your signed-in Perplexity account in Chrome while you work in your choice of app.
 - **Kimi** reads membership credit usage from the signed-in [subscription page](https://www.kimi.com/membership/subscription?tab=quota). Keep the displayed usage meter visible while it syncs. Refresh that page for a new sample when the displayed reading stays unchanged. [Kimi membership help](https://www.kimi.com/en/help/membership/membership-account-query)
 - **Grok** reads the free-tier allowance fields. Plans without those fields can use the shortcut or local-file mode.
 
