@@ -17,6 +17,14 @@ pub const HOST_NAME: &str = "com.halo.muse";
 /// Fixed by the "key" in extension/manifest.json.
 pub const EXTENSION_ID: &str = "iniinbobdkokjobaopkenhoedkmcbicb";
 
+pub fn manifest_path() -> std::path::PathBuf {
+    crate::providers::browser_data_file(&format!("{HOST_NAME}.json"))
+}
+
+pub fn connection_path() -> std::path::PathBuf {
+    crate::providers::browser_data_file("chrome-connection.json")
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
@@ -49,6 +57,15 @@ pub fn run() {
 
 fn handle(buf: &[u8]) -> Value {
     let Ok(value) = serde_json::from_slice::<Value>(buf) else { return json!({"ok": false}) };
+    if value["action"].as_str() == Some("connection-check") {
+        let version = value["version"].as_str().filter(|version|
+            !version.is_empty() && version.len() <= 24
+                && version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())));
+        let ok = version.is_some_and(|version| write_snapshot(connection_path(), json!({
+            "version": version, "checked_at": crate::timefmt::now(),
+        })));
+        return json!({"ok": ok});
+    }
     if value["action"].as_str() == Some("usage-enabled") {
         let id = value["provider"].as_str().unwrap_or_default();
         return json!({"ok": crate::preferences::allows_browser(id, &crate::preferences::Preferences::load())});
@@ -96,7 +113,7 @@ fn save(v: &Value) -> bool {
     save_usage(crate::providers::muse::data_file(), data)
 }
 
-fn save_usage(path: std::path::PathBuf, data: Value) -> bool {
+fn write_snapshot(path: std::path::PathBuf, data: Value) -> bool {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -106,6 +123,11 @@ fn save_usage(path: std::path::PathBuf, data: Value) -> bool {
         return false;
     }
 
+    true
+}
+
+fn save_usage(path: std::path::PathBuf, data: Value) -> bool {
+    if !write_snapshot(path, data) { return false; }
     // Tell the widget (if running) to refresh now instead of waiting for its next poll.
     unsafe {
         let pill = FindWindowW(wide("HaloPill").as_ptr(), std::ptr::null());
@@ -154,7 +176,7 @@ fn forward_chat_event(event: &str, v: &Value) -> bool {
 /// so it keeps pointing at the right exe even if the folder moves.
 pub fn register() {
     let Ok(exe) = std::env::current_exe() else { return };
-    let manifest_path = crate::providers::browser_data_file(&format!("{HOST_NAME}.json"));
+    let manifest_path = manifest_path();
     if let Some(dir) = manifest_path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }

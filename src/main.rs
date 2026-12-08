@@ -127,9 +127,14 @@ fn main() {
     let mode = args.next();
     match mode.as_deref() {
         Some("--settings-host") => {
-            if settings_web::run().is_err() {
+            if settings_web::run(false).is_err() {
                 launch::message("Halo could not start the settings page.");
             }
+            return;
+        }
+        // Run the same settings server with a pipe instead of invoking a browser.
+        Some("--settings-host-url") => {
+            if settings_web::run(true).is_err() { std::process::exit(1); }
             return;
         }
         Some("--open-settings-url") => { launch::run_settings_url(); return; }
@@ -154,6 +159,7 @@ fn main() {
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         gfx::startup();
+        let first_launch = !native_host::manifest_path().exists() && !Preferences::path().exists();
         native_host::register();
 
         *STATE.lock().unwrap() = providers::all()
@@ -209,7 +215,7 @@ fn main() {
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, null_mut(), Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
         toasts::spawn_watcher();
         spawn_fetch();
-        if open_settings {
+        if open_settings || first_launch {
             PostMessageW(pill, WM_APP_OPEN_SETTINGS, 0, 0);
         }
 

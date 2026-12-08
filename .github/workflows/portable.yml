@@ -22,6 +22,11 @@ jobs:
           node tests/gemini.cjs target/release/halo.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tests/web-usage.cjs target/release/halo.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Get-ChildItem dist/Halo-*-windows-x64.zip | Select-Object -First 1
+          $extracted = Join-Path $env:RUNNER_TEMP 'halo-portable'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extracted
+          node tests/settings.cjs (Join-Path $extracted "$($zip.BaseName)/Halo.exe")
       - uses: actions/upload-artifact@v7
         with:
           name: halo-windows-x64

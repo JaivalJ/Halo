@@ -71,8 +71,12 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn path() -> std::path::PathBuf {
+        providers::browser_data_file("preferences.json")
+    }
+
     pub fn load() -> Self {
-        let path = providers::browser_data_file("preferences.json");
+        let path = Self::path();
         let value = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
         let custom = std::fs::read_to_string(providers::browser_data_file("providers.json")).ok()
             .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
@@ -151,7 +155,7 @@ impl Preferences {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let path = providers::browser_data_file("preferences.json");
+        let path = Self::path();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }

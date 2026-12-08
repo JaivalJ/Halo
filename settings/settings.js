@@ -16,7 +16,8 @@ let revision;
 let catalog;
 let dirty = false;
 let saving = false;
-let activeOnly = false;
+let view;
+let setup;
 let expanded;
 let editing;
 
@@ -42,6 +43,7 @@ function status(text, error = false) {
 function changed() {
   dirty = true;
   $("save").disabled = saving;
+  $("discard").hidden = false;
   status("Unsaved changes");
 }
 
@@ -74,6 +76,12 @@ function accent(app) {
   return prefs.providers[app.id]?.color ?? app.color;
 }
 
+function selectedSource(app) {
+  const source = prefs.providers[app.id]?.source;
+  if (app.sources.includes(source)) return source;
+  return app.sources.includes("automatic") ? "automatic" : "shortcut";
+}
+
 function updatePreview() {
   const pill = $("preview-pill");
   pill.className = "preview-pill " + prefs.layout;
@@ -84,6 +92,7 @@ function updatePreview() {
     if (!app) continue;
     const tile = make("div", "preview-tile");
     tile.dataset.app = id;
+    tile.title = app.name;
     const ring = make("span", "preview-ring");
     ring.style.setProperty("--app-color", accent(app));
     ring.append(logo(app));
@@ -122,17 +131,24 @@ function providerOptions(app, dot) {
       sourceNote.textContent = "Reading file: %APPDATA%\\Halo\\usage\\" + app.id + ".json";
     } else if ((source === "api" || source === "automatic") && app.api_key) {
       sourceNote.textContent = "Uses " + app.api_key + " from your Windows environment.";
+    } else if (source === "browser" || (source === "automatic" && app.sources.includes("browser"))) {
+      sourceNote.textContent = "For Chrome connection instructions, see Setup.";
+    } else if (source === "local") {
+      sourceNote.textContent = "Sign in through the app’s CLI on this PC.";
+    } else if (source === "shortcut") {
+      sourceNote.textContent = "Shows the app icon without usage limits.";
     } else {
       sourceNote.textContent = "";
     }
     sourceNote.hidden = !sourceNote.textContent;
   }
-  const source = setting.source ?? (app.sources.includes("automatic") ? "automatic" : "shortcut");
+  const source = selectedSource(app);
   describeSource(source);
   row.append(
     field("Usage source", app.sources, sourceLabels, source, value => {
       settingsFor(app.id).source = value;
       describeSource(value);
+      dot.closest(".app-row").querySelector(".app-source").textContent = sourceLabels[value];
     }),
     field("Click action", actions, clickLabels, setting.click ?? "automatic", value => { settingsFor(app.id).click = value; }),
     sourceNote,
@@ -175,7 +191,7 @@ function providerOptions(app, dot) {
         changed();
         updatePreview();
         renderApps();
-        $("add-custom").focus();
+        $(view === "library" ? "add-custom" : "apps-title").focus();
       }),
     );
     row.append(buttons);
@@ -183,7 +199,21 @@ function providerOptions(app, dot) {
   return row;
 }
 
-function providerRow(app) {
+function moveApp(id, distance) {
+  const index = prefs.visible.indexOf(id);
+  const target = index + distance;
+  const other = prefs.visible[target];
+  if (!other) return;
+  prefs.visible[index] = other;
+  prefs.visible[target] = id;
+  changed();
+  updatePreview();
+  renderApps();
+  const order = $("order-" + id + "-" + distance);
+  (order.disabled ? $("order-" + id + "-" + -distance) : order).focus();
+}
+
+function providerRow(app, index) {
   const item = make("div", "app");
   const row = make("div", "app-row");
   const dot = make("span", "color-dot");
@@ -198,9 +228,10 @@ function providerRow(app) {
     prefs.visible = toggle.checked ? [...prefs.visible, app.id] : prefs.visible.filter(id => id !== app.id);
     changed();
     updatePreview();
-    if (activeOnly && !toggle.checked) {
+    if (view === "widget" && !toggle.checked) {
+      const neighbor = prefs.visible[index] ?? prefs.visible.at(-1);
       renderApps();
-      $("filter-active").focus();
+      ($("button-" + neighbor) ?? $("apps-title")).focus();
     }
   });
   const options = button("app-open", "Options", () => {
@@ -212,16 +243,48 @@ function providerRow(app) {
   options.setAttribute("aria-label", "Options for " + app.name);
   options.setAttribute("aria-expanded", String(expanded === app.id));
   if (expanded === app.id) options.setAttribute("aria-controls", "options-" + app.id);
-  row.append(logo(app), make("span", "app-name", app.name), dot, options, toggle);
+  const label = make("div", "app-label");
+  const source = selectedSource(app);
+  label.append(make("span", "app-name", app.name), make("span", "app-source", sourceLabels[source]));
+  row.append(logo(app), label, dot, options);
+  if (Number.isInteger(index)) {
+    const order = make("div", "order-buttons");
+    for (const [distance, symbol, direction, boundary] of [
+      [-1, "↑", "up", 0], [1, "↓", "down", prefs.visible.length - 1],
+    ]) {
+      const move = button("icon-button", symbol, () => moveApp(app.id, distance));
+      move.id = "order-" + app.id + "-" + distance;
+      move.setAttribute("aria-label", "Move " + app.name + " " + direction);
+      move.title = "Move " + direction;
+      move.disabled = index === boundary;
+      order.append(move);
+    }
+    row.append(order);
+  }
+  row.append(toggle);
   item.append(row);
   if (expanded === app.id) item.append(providerOptions(app, dot));
   return item;
 }
 
 function renderApps() {
+  const all = [...catalog, ...choicesForCustom()];
+  if (view === "widget") {
+    const list = $("widget-list");
+    const apps = new Map(all.map(app => [app.id, app]));
+    const entries = prefs.visible.map(id => apps.get(id));
+    list.replaceChildren();
+    if (!entries.length) {
+      list.append(make("p", "empty", "Your widget is empty. Turn on an app in the App library to get started."));
+      return;
+    }
+    const rows = make("div", "group widget-group");
+    rows.append(...entries.map(providerRow));
+    list.append(rows);
+    return;
+  }
   const query = $("search").value.trim().toLowerCase();
-  const entries = [...catalog, ...choicesForCustom()].filter(app =>
-    (!activeOnly || prefs.visible.includes(app.id)) &&
+  const entries = all.filter(app =>
     (!query || app.name.toLowerCase().includes(query) || app.id.includes(query)),
   );
   const list = $("app-list");
@@ -230,10 +293,81 @@ function renderApps() {
     const apps = entries.filter(app => app.group === group);
     if (!apps.length) continue;
     const rows = make("div", "group");
-    rows.append(...apps.map(providerRow));
+    rows.append(...apps.map(app => providerRow(app)));
     list.append(make("h3", "section-title", group), rows);
   }
-  if (!entries.length) list.append(make("p", "empty", query ? "No apps match your search." : "No apps on the widget."));
+  if (!entries.length) list.append(make("p", "empty", "No apps match your search."));
+}
+
+function lastReading(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  return new Date(seconds * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
+}
+
+function renderSetup() {
+  const connection = lastReading(setup.checked_at);
+  $("connection-status").textContent = connection
+    ? "Last connection " + connection + " · Halo extension " + setup.chrome_version
+    : "No connection check yet. Load or reload the Chrome extension, then check again.";
+  $("extension-folder").value = setup.extension_folder ?? "";
+  $("copy-folder").disabled = !setup.extension_present;
+  $("extension-missing").hidden = setup.extension_present;
+  const list = $("provider-readings");
+  list.replaceChildren();
+  for (const id of prefs.visible) {
+    const reading = setup.readings[id];
+    const mode = prefs.providers[id]?.source ?? "automatic";
+    if (!reading || !["automatic", "browser"].includes(mode)) continue;
+    const app = catalog.find(entry => entry.id === id);
+    const row = make("div", "reading-row");
+    const site = make("a", "provider-link", "Open " + app.name);
+    site.href = reading.url;
+    site.target = "_blank";
+    site.rel = "noopener noreferrer";
+    const time = lastReading(reading.sampled_at);
+    const recent = time && Date.now() / 1000 - reading.sampled_at < 3600;
+    const note = make("span", "reading-note", time ? "Last reading " + time : "Waiting for a reading");
+    note.dataset.recent = String(Boolean(recent));
+    row.append(logo(app), site, note);
+    list.append(row);
+  }
+  if (!list.childElementCount) list.append(make("p", "hint", "No apps on your widget are set to read usage from Chrome."));
+}
+
+async function checkConnection() {
+  const check = $("check-connection");
+  check.disabled = true;
+  try {
+    setup = await request("api/setup");
+    renderSetup();
+  } catch {
+    $("connection-status").textContent = "Halo Settings disconnected. Right-click the Halo widget and choose Settings to reconnect.";
+  } finally {
+    check.disabled = false;
+  }
+}
+
+function switchView(next, focus = true) {
+  if (!prefs) return;
+  view = next;
+  expanded = undefined;
+  $("app-list").replaceChildren();
+  $("widget-list").replaceChildren();
+  for (const section of ["widget", "library", "setup"]) $("view-" + section).hidden = section !== view;
+  for (const tab of document.querySelectorAll(".navigation button")) {
+    if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  if (view === "setup") {
+    renderSetup();
+    void checkConnection();
+  } else {
+    renderApps();
+  }
+  if (focus) {
+    window.scrollTo(0, 0);
+    $("view-" + view).querySelector("h1").focus();
+  }
 }
 
 function openCustom(id) {
@@ -293,6 +427,7 @@ async function save() {
   if (saving || !dirty) return;
   saving = true;
   $("save").disabled = true;
+  $("discard").disabled = true;
   $("workspace").inert = true;
   status("Saving…");
   try {
@@ -300,12 +435,16 @@ async function save() {
     revision = data.revision;
     prefs = data.preferences;
     dirty = false;
+    $("discard").hidden = true;
     status("Saved to Halo");
+    updatePreview();
+    if (view !== "setup") renderApps();
   } catch (error) {
     status(error instanceof TypeError ? "Open Settings again from Halo to reconnect." : error.message, true);
   } finally {
     saving = false;
     $("save").disabled = !dirty;
+    $("discard").disabled = false;
     $("workspace").inert = false;
   }
 }
@@ -326,45 +465,62 @@ async function saveStartup() {
   }
 }
 
-async function load() {
+async function load(reload = false) {
   try {
     const data = await request("api/state");
     prefs = data.preferences;
     revision = data.revision;
     catalog = data.catalog;
+    setup = data.setup;
+    dirty = false;
+    $("save").disabled = true;
+    $("discard").hidden = true;
+    $("load-error").hidden = true;
+    status(reload ? "Saved settings restored" : "");
     $("startup").checked = data.startup;
-    for (const key of ["layout", "detail", "summary"]) {
-      const input = $(key);
-      input.value = prefs[key];
-      input.addEventListener("change", () => {
-        prefs[key] = input.value;
-        updatePreview();
-        changed();
-      });
-    }
+    for (const key of ["layout", "detail", "summary"]) $(key).value = prefs[key];
     $("topmost").checked = prefs.topmost;
-    $("topmost").addEventListener("change", event => {
-      prefs.topmost = event.target.checked;
-      changed();
-    });
     $("workspace").hidden = false;
     updatePreview();
-    renderApps();
+    switchView(view ?? (data.first_run ? "setup" : "widget"), reload);
   } catch {
     $("load-error").textContent = "Open Settings again from Halo to reconnect.";
     $("load-error").hidden = false;
   }
 }
 
-$("search").addEventListener("input", renderApps);
-$("filter-all").addEventListener("click", () => applyFilter(false));
-$("filter-active").addEventListener("click", () => applyFilter(true));
-function applyFilter(onlyVisible) {
-  activeOnly = onlyVisible;
-  $("filter-all").setAttribute("aria-pressed", String(!activeOnly));
-  $("filter-active").setAttribute("aria-pressed", String(activeOnly));
-  renderApps();
+$("search").addEventListener("input", () => {
+  if (view === "library") renderApps();
+});
+for (const control of document.querySelectorAll("[data-view]")) {
+  control.addEventListener("click", () => switchView(control.dataset.view));
 }
+for (const control of document.querySelectorAll("[data-copy]")) {
+  control.addEventListener("click", async () => {
+    const input = $(control.dataset.copy);
+    try {
+      await navigator.clipboard.writeText(input.value);
+      status("Copied to clipboard");
+    } catch {
+      input.focus();
+      input.select();
+      status("Press Ctrl+C to copy");
+    }
+  });
+}
+for (const key of ["layout", "detail", "summary"]) {
+  $(key).addEventListener("change", event => {
+    prefs[key] = event.target.value;
+    updatePreview();
+    changed();
+  });
+}
+$("topmost").addEventListener("change", event => {
+  prefs.topmost = event.target.checked;
+  changed();
+});
+$("check-connection").addEventListener("click", checkConnection);
+$("discard").addEventListener("click", () => load(true));
 $("add-custom").addEventListener("click", () => openCustom());
 $("cancel-custom").addEventListener("click", () => $("custom-dialog").close());
 $("custom-form").addEventListener("submit", saveCustom);

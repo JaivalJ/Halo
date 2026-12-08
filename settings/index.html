@@ -12,17 +12,24 @@
   <header class="top">
     <div class="top-inner">
       <div class="brand"><img src="halo.png" width="28" height="28" alt=""><span>Halo</span><span class="brand-divider"></span><span class="brand-section">Settings</span></div>
-      <div class="save-area"><span id="save-status" role="status"></span><button id="save" class="primary" type="button" disabled>Save changes</button></div>
+      <div class="save-area"><span id="save-status" role="status"></span><button id="discard" class="secondary" type="button" hidden>Discard changes</button><button id="save" class="primary" type="button" disabled>Save changes</button></div>
     </div>
   </header>
   <main>
-    <div class="intro">
-      <h1>Your widget</h1>
-      <p>These settings apply to Halo on this PC.</p>
-    </div>
     <p id="load-error" role="alert" hidden></p>
-    <div id="workspace" class="workspace" hidden>
-      <aside class="preview-column" aria-labelledby="preview-title">
+    <div id="workspace" hidden>
+      <nav class="navigation" aria-label="Settings sections">
+        <button type="button" data-view="widget">Widget</button>
+        <button type="button" data-view="library">App library</button>
+        <button type="button" data-view="setup">Setup</button>
+      </nav>
+      <section id="view-widget" hidden>
+        <div class="intro">
+          <h1 tabindex="-1">Your widget</h1>
+          <p>Arrange your apps and decide what Halo shows on your desktop.</p>
+        </div>
+        <div class="workspace">
+        <section class="preview-column" aria-labelledby="preview-title">
         <div class="preview">
           <div class="preview-top"><h2 id="preview-title">Widget preview</h2><span id="visible-summary"></span></div>
           <div id="preview-stage" class="preview-stage"><div id="preview-pill" class="preview-pill"></div></div>
@@ -52,22 +59,62 @@
             </select>
           </div>
           <label class="check"><input id="topmost" type="checkbox"> Always on top</label>
-          <label class="check"><input id="startup" type="checkbox"> Start with Windows</label>
         </fieldset>
-      </aside>
-      <section class="apps" aria-labelledby="apps-title">
-        <div class="apps-heading">
-          <h2 id="apps-title">Apps</h2>
-          <button id="add-custom" type="button" class="secondary">Add custom app</button>
+        <div class="startup-setting">
+          <label class="check"><input id="startup" type="checkbox"> Start with Windows</label>
+          <p>Applies immediately.</p>
+        </div>
+        </section>
+        <section class="apps" aria-labelledby="apps-title">
+          <div class="apps-heading">
+            <h2 id="apps-title" tabindex="-1">On your widget</h2>
+            <button class="secondary" type="button" data-view="library">Browse apps</button>
+          </div>
+          <p class="hint">Use the arrows to move an app up or down. Save changes to apply the new order.</p>
+          <div id="widget-list"></div>
+        </section>
+        </div>
+      </section>
+      <section id="view-library" class="library" hidden>
+        <div class="intro">
+          <h1 tabindex="-1">App library</h1>
+          <p>Turn on the apps you want to see, then choose how each one behaves.</p>
         </div>
         <div class="browse">
           <label class="search-label"><span class="sr-only">Find an app</span><input id="search" type="search" placeholder="Find an app" autocomplete="off"></label>
-          <div class="segments" role="group" aria-label="Filter apps">
-            <button id="filter-all" type="button" aria-pressed="true">All apps</button>
-            <button id="filter-active" type="button" aria-pressed="false">On widget</button>
-          </div>
+          <button id="add-custom" type="button" class="secondary">Add custom app</button>
         </div>
         <div id="app-list"></div>
+      </section>
+      <section id="view-setup" class="setup" hidden>
+        <div class="intro">
+          <h1 tabindex="-1">Connect your apps</h1>
+          <p>Halo reads usage from supported signed-in Chrome tabs, local tools, or API keys, depending on the app.</p>
+        </div>
+        <div class="connection-panel">
+          <div><h2>Chrome connection</h2><p id="connection-status" role="status"></p></div>
+          <button id="check-connection" type="button" class="secondary">Check again</button>
+        </div>
+        <ol class="setup-steps">
+          <li>
+            <h2>Open Chrome’s Extensions page</h2>
+            <p>Paste this address into the Chrome address bar, then turn on Developer mode.</p>
+            <div class="copy-row"><input id="chrome-address" aria-label="Chrome Extensions address" readonly value="chrome://extensions"><button class="secondary" type="button" data-copy="chrome-address">Copy address</button></div>
+          </li>
+          <li>
+            <h2>Load the Halo extension</h2>
+            <p>Choose Load unpacked and select the <code>extension</code> folder next to Halo.exe. If Halo is already listed, use its Reload button.</p>
+            <div class="copy-row"><input id="extension-folder" aria-label="Halo extension folder" readonly><button id="copy-folder" class="secondary" type="button" data-copy="extension-folder">Copy folder path</button></div>
+            <p id="extension-missing" class="notice" hidden>Halo couldn’t find the extension folder next to Halo.exe. Extract the entire download to one folder and open Halo.exe from there.</p>
+          </li>
+          <li>
+            <h2>Open your app’s usage page</h2>
+            <p>Use the same Chrome profile, sign in, and refresh the app’s page after loading the extension. It can take a moment for a reading to appear.</p>
+            <div id="provider-readings"></div>
+          </li>
+        </ol>
+        <p class="hint">For CLI, API key, and local file setup, open the app’s Options in the App library.</p>
+        <button type="button" class="secondary" data-view="library">Go to App library</button>
       </section>
     </div>
   </main>
@@ -76,6 +123,7 @@
     <form id="custom-form">
       <label>App name<input id="custom-name" required maxlength="38" autocomplete="off"></label>
       <label>Website<input id="custom-url" required type="url" maxlength="2048" placeholder="https://example.com" autocomplete="off"></label>
+      <p>Custom apps start as shortcuts. You can connect a local usage file in Options.</p>
       <div class="dialog-actions"><button id="cancel-custom" type="button" class="secondary">Cancel</button><button type="submit" class="primary">Done</button></div>
     </form>
   </dialog>

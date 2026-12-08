@@ -1,0 +1,286 @@
+const assert = require("node:assert/strict");
+const { spawn, spawnSync } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createInterface } = require("node:readline");
+
+const exe = path.resolve(process.argv[2]);
+const extension = path.join(path.dirname(exe), "extension");
+const chromeManifest = path.join(extension, "manifest.json");
+const defaults = ["claude", "codex", "muse", "gemini"];
+const temp = fs.realpathSync(os.tmpdir());
+const appdata = fs.mkdtempSync(path.join(temp, "halo-settings-test-"));
+const halo = path.join(appdata, "Halo");
+const prefsFile = path.join(halo, "preferences.json");
+const env = { ...process.env, APPDATA: appdata };
+let processHandle;
+let base;
+
+async function start() {
+  processHandle = spawn(exe, ["--settings-host-url"], { env, windowsHide: true });
+  const lines = createInterface({ input: processHandle.stdout });
+  const [address] = await once(lines, "line", { signal: AbortSignal.timeout(8000) });
+  lines.close();
+  assert.match(address, /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}\/$/);
+  base = new URL(address);
+}
+
+async function stop() {
+  if (!processHandle || processHandle.exitCode !== null) return;
+  const closed = once(processHandle, "exit", { signal: AbortSignal.timeout(5000) });
+  processHandle.stdin.end();
+  try {
+    assert.deepEqual(await closed, [0, null]);
+  } catch (error) {
+    processHandle.kill();
+    throw error;
+  }
+}
+
+const request = (route, options) => fetch(new URL(route, base), { ...options, signal: AbortSignal.timeout(8000) });
+const get = async route => {
+  const response = await request(route);
+  assert.equal(response.status, 200);
+  return response.json();
+};
+const post = (route, data, origin = base.origin) => request(route, {
+  method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify(data),
+});
+
+function native(payload) {
+  const resource = Buffer.from(JSON.stringify(payload));
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(resource.length);
+  const result = spawnSync(exe, ["chrome-extension://iniinbobdkokjobaopkenhoedkmcbicb/"], {
+    input: Buffer.concat([header, resource]), env, timeout: 5000, windowsHide: true,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout.readUInt32LE(), result.stdout.length - 4);
+  return JSON.parse(result.stdout.subarray(4)).ok;
+}
+
+function connect() {
+  assert.equal(native({ action: "connection-check", version: "0.6.0" }), true);
+  assert.equal(native({ provider: "gemini", five_hour: { used_percent: 32 }, weekly: { used_percent: 8 } }), true);
+}
+
+async function testServer() {
+  await start();
+  const fresh = await get("api/state");
+  assert.equal(fresh.first_run, true);
+  assert.equal(fresh.setup.extension_present, fs.existsSync(chromeManifest));
+  assert.equal(path.resolve(fresh.setup.extension_folder), extension);
+  assert.equal(fresh.setup.chrome_version, null);
+  assert.equal(fresh.setup.readings.gemini.sampled_at, null);
+  assert.deepEqual(fresh.preferences.visible, defaults);
+  assert.equal(fresh.catalog.length, 36);
+  assert.equal(new Set(fresh.catalog.map(app => app.id)).size, fresh.catalog.length);
+  assert.equal(typeof fresh.startup, "boolean");
+  assert.equal(fs.existsSync(prefsFile), false);
+  for (const file of ["", "settings.css", "settings.js", "halo.png", ...fresh.catalog.map(app => "logos/" + app.id + ".png")]) {
+    const response = await request(file);
+    assert.equal(response.status, 200, file);
+    if (file.endsWith(".png")) assert.equal(response.headers.get("content-type"), "image/png", file);
+    await response.arrayBuffer();
+  }
+  assert.equal((await request("api/ping")).status, 204);
+  assert.equal((await request("/api/state")).status, 404);
+  assert.equal((await post("api/startup", { enabled: "yes" })).status, 400);
+  assert.equal((await post("api/preferences", fresh, "https://example.org")).status, 403);
+  assert.equal(native({ action: "connection-check", version: "not a version" }), false);
+  connect();
+  const connection = await get("api/setup");
+  assert.equal(connection.chrome_version, "0.6.0");
+  assert.ok(connection.checked_at > 0);
+  assert.ok(connection.readings.gemini.sampled_at >= connection.checked_at);
+  assert.deepEqual(Object.keys(connection.readings.gemini).sort(), ["sampled_at", "url"]);
+
+  const edited = structuredClone(fresh);
+  Object.assign(edited.preferences, {
+    visible: ["gemini", "workspace-qa", "muse"],
+    layout: "compact", detail: "hovered", summary: "tightest", topmost: false,
+    providers: { gemini: { click: "browser", color: "#136F63", source: "file" } },
+    custom: { "workspace-qa": { name: "Workspace QA", url: "https://example.org/" } },
+  });
+  assert.equal((await post("api/preferences", { ...edited, preferences: { custom: {} } })).status, 400);
+  const invalid = structuredClone(edited);
+  invalid.preferences.custom["workspace-qa"].url = "file:///C:/example.html";
+  assert.equal((await post("api/preferences", invalid)).status, 400);
+  assert.equal(fs.existsSync(prefsFile), false);
+  const saved = await post("api/preferences", edited);
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).preferences, edited.preferences);
+  assert.equal((await post("api/preferences", edited)).status, 409);
+  assert.equal(native({ provider: "gemini", weekly: { used_percent: 80 } }), false);
+
+  await stop();
+  await start();
+  const reread = await get("api/state");
+  assert.equal(reread.first_run, false);
+  assert.deepEqual(reread.preferences, edited.preferences);
+  reread.preferences.visible = [];
+  assert.equal((await post("api/preferences", reread)).status, 200);
+  assert.deepEqual((await get("api/state")).preferences.visible, []);
+  await stop();
+
+  fs.writeFileSync(path.join(halo, "providers.json"), JSON.stringify(edited.preferences.custom));
+  fs.writeFileSync(prefsFile, JSON.stringify({ visible: ["workspace-qa", "claude"], layout: "horizontal" }));
+  await start();
+  const migrated = await get("api/state");
+  assert.deepEqual(migrated.preferences.visible, ["workspace-qa", "claude"]);
+  assert.deepEqual(migrated.preferences.custom, edited.preferences.custom);
+  assert.equal(migrated.preferences.layout, "horizontal");
+  await stop();
+  for (const file of ["preferences.json", "providers.json", "chrome-connection.json", "gemini.json"]) {
+    fs.unlinkSync(path.join(halo, file));
+  }
+  console.log("Packaged Settings server, 36 logos, setup handshake, updates, conflicts, and migration passed.");
+}
+
+async function testBrowser(modulePath) {
+  const { chromium } = require(modulePath);
+  await start();
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 880 } });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const page = await context.newPage();
+    const exceptions = [];
+    page.on("pageerror", error => exceptions.push(error.message));
+    await page.goto(base.href);
+    const heading = title => page.getByRole("heading", { name: title, exact: true });
+    const click = name => page.getByRole("button", { name, exact: true }).click();
+    const nav = name => page.getByRole("navigation").getByRole("button", { name, exact: true }).click();
+    const option = name => click("Options for " + name);
+    const toggle = name => page.getByRole("switch", { name: "Show " + name + " on the widget", exact: true });
+    const save = async () => {
+      await click("Save changes");
+      await page.getByText("Saved to Halo", { exact: true }).waitFor();
+    };
+    await heading("Connect your apps").waitFor();
+    await page.getByText("Waiting for a reading").first().waitFor();
+    const openGemini = page.getByRole("link", { name: "Open Gemini", exact: true });
+    assert.equal(await openGemini.getAttribute("href"), "https://gemini.google.com/usage");
+    await click("Copy address");
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "chrome://extensions");
+    if (fs.existsSync(chromeManifest)) {
+      await click("Copy folder path");
+      assert.equal(path.resolve(await page.evaluate(() => navigator.clipboard.readText())), extension);
+    }
+    connect();
+    await click("Check again");
+    await page.getByText(/Last connection .*0\.6\.0/).waitFor();
+    await page.getByText(/Last reading /).waitFor();
+
+    await nav("Widget");
+    await heading("Your widget").waitFor();
+    const layout = page.getByLabel("Layout", { exact: true });
+    for (const mode of ["horizontal", "compact", "vertical"]) {
+      await layout.selectOption(mode);
+      assert.ok((await page.locator("#preview-pill").getAttribute("class")).endsWith(mode));
+    }
+    await layout.selectOption("horizontal");
+    await page.getByLabel("Hover card").selectOption("hovered");
+    await page.getByLabel("Usage shown on the pill").selectOption("tightest");
+    await page.getByLabel("Always on top").uncheck();
+    const nextUp = page.getByRole("button", { name: "Move Gemini up", exact: true });
+    await nextUp.focus();
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await page.locator("#preview-pill .preview-tile").evaluateAll(nodes => nodes.map(node => node.dataset.app)),
+      ["claude", "codex", "gemini", "muse"]);
+    await option("Gemini");
+    await page.getByLabel("Usage source").selectOption("file");
+    await page.getByText(/usage\\gemini\.json/).waitFor();
+    await page.getByLabel("Click action").selectOption("none");
+    await page.getByLabel("Accent color for Gemini").fill("#205e67");
+    await save();
+    assert.equal((await get("api/state")).preferences.providers.gemini.color, "#205E67");
+    await click("Use default");
+    await save();
+    assert.equal((await get("api/state")).preferences.providers.gemini.color, null);
+    const shot = process.env.HALO_QA_SCREENSHOT;
+    if (shot) await page.screenshot({ path: shot });
+
+    await nav("App library");
+    const search = page.getByRole("searchbox", { name: "Find an app" });
+    await search.fill("cursor");
+    assert.equal(await toggle("Cursor").isChecked(), false);
+    await option("Cursor");
+    assert.ok(await page.getByLabel("Click action").locator("[value=desktop]").count());
+    await search.fill("QzX nonexistent");
+    await page.getByText("No apps match your search.").waitFor();
+    await search.fill("deepseek");
+    await option("DeepSeek API");
+    await page.getByLabel("Usage source").selectOption("api");
+    await page.getByText(/DEEPSEEK_API_KEY/).waitFor();
+    await toggle("DeepSeek API").check();
+    await click("Add custom app");
+    await page.getByLabel("App name").fill("Research lab");
+    await page.getByLabel("Website", { exact: true }).fill("file:///C:/example.html");
+    await click("Done");
+    assert.equal(await page.getByRole("dialog").isVisible(), true);
+    await page.getByLabel("Website", { exact: true }).fill("https://example.org/");
+    await click("Done");
+    await click("Edit app");
+    await page.getByLabel("App name").fill("Lab notes");
+    await click("Done");
+    await page.locator("#app-list").getByText("Lab notes", { exact: true }).waitFor();
+    await save();
+    await click("Remove");
+    await click("Discard changes");
+    await page.getByText("Saved settings restored").waitFor();
+    assert.equal(await toggle("Lab notes").isChecked(), true);
+
+    const otherPage = await context.newPage();
+    await otherPage.goto(base.href);
+    await otherPage.getByRole("heading", { name: "Your widget", exact: true }).waitFor();
+    await nav("Widget");
+    await layout.selectOption("compact");
+    await save();
+    await otherPage.getByLabel("Layout", { exact: true }).selectOption("vertical");
+    await otherPage.getByRole("button", { name: "Save changes" }).click();
+    await otherPage.getByText(/Settings changed in another tab/).waitFor();
+    await otherPage.getByRole("button", { name: "Discard changes" }).click();
+    await otherPage.getByText("Saved settings restored").waitFor();
+    assert.equal(await otherPage.getByLabel("Layout", { exact: true }).inputValue(), "compact");
+    await otherPage.close();
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    for (const section of ["Widget", "App library", "Setup"]) {
+      await nav(section);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, section);
+    }
+    await nav("Widget");
+    for (const id of ["Claude", "Codex", "Gemini", "Muse", "DeepSeek API", "Lab notes"]) {
+      await toggle(id).click();
+      await toggle(id).waitFor({ state: "hidden" });
+    }
+    await page.getByText(/Your widget is empty/).waitFor();
+    await save();
+    await page.reload();
+    await page.getByText(/Your widget is empty/).waitFor();
+    assert.deepEqual(exceptions, []);
+    console.log("Chrome walkthrough passed for setup, keyboard ordering, layouts, app options, conflicts, narrow screens, and empty widgets.");
+  } finally {
+    await browser.close();
+    await stop();
+  }
+}
+
+async function main() {
+  try {
+    await testServer();
+    if (process.env.HALO_PLAYWRIGHT) await testBrowser(process.env.HALO_PLAYWRIGHT);
+  } finally {
+    await stop();
+    const resolved = fs.realpathSync(appdata);
+    assert.equal(path.dirname(resolved), temp);
+    assert.match(path.basename(resolved), /^halo-settings-test-[A-Za-z0-9]+$/);
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

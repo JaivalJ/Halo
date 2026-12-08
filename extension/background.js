@@ -10,6 +10,15 @@ const webProviders = new Map([
   ["https://chat.mistral.ai", "le-chat"],
   ["https://www.kimi.com", "kimi"],
 ]);
+
+function checkHaloConnection() {
+  chrome.runtime.sendNativeMessage("com.halo.muse", {
+    action: "connection-check", version: chrome.runtime.getManifest().version,
+  }, () => { void chrome.runtime.lastError; });
+}
+
+chrome.runtime.onInstalled?.addListener(checkHaloConnection);
+chrome.runtime.onStartup?.addListener(checkHaloConnection);
 // Chrome wakes this worker only when a message arrives and puts it back to sleep right after.
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg) return;

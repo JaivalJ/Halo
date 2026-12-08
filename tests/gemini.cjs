@@ -230,16 +230,28 @@ async function main() {
   assert.deepEqual(usageTab.messages, [{ type: "gemini-usage", usage }]);
 
   let listener;
+  let installed;
+  let startup;
   const nativeMessages = [];
   vm.runInNewContext(source("background.js"), {
     chrome: { runtime: {
       onMessage: { addListener: fn => { listener = fn; } },
+      onInstalled: { addListener: fn => { installed = fn; } },
+      onStartup: { addListener: fn => { startup = fn; } },
+      getManifest: () => JSON.parse(source("manifest.json")),
       sendNativeMessage: (host, message, callback) => {
         nativeMessages.push([host, message]);
         callback({ ok: true });
       },
     } },
   });
+  installed();
+  startup();
+  for (const [host, message] of nativeMessages.splice(0)) {
+    assert.equal(host, "com.halo.muse");
+    assert.equal(message.action, "connection-check");
+    assert.equal(message.version, JSON.parse(source("manifest.json")).version);
+  }
   listener(messages[0], { origin, frameId: 1 });
   listener(messages[0], { origin: "https://muse.ai", frameId: 0 });
   assert.equal(nativeMessages.length, 0);

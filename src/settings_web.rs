@@ -32,7 +32,7 @@ pub fn open() -> io::Result<()> {
     Ok(())
 }
 
-pub fn run() -> io::Result<()> {
+pub fn run(print_url: bool) -> io::Result<()> {
     let mut guid = unsafe { std::mem::zeroed::<windows_sys::core::GUID>() };
     if unsafe { CoCreateGuid(&mut guid) } < 0 {
         return Err(io::Error::other("Could not create the settings address"));
@@ -42,14 +42,20 @@ pub fn run() -> io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let host = listener.local_addr()?.to_string();
     let url = format!("http://{host}{prefix}");
-    crate::launch::settings_url(&url)?;
+    if print_url {
+        let mut output = io::stdout().lock();
+        writeln!(output, "{url}")?;
+        output.flush()?;
+    } else {
+        crate::launch::settings_url(&url)?;
+    }
     // Reopen the address on later clicks. The pipe closes if the widget exits.
     std::thread::Builder::new().name("halo-settings-control".into()).stack_size(128 * 1024)
         .spawn(move || {
             let mut input = io::stdin().lock();
             let mut command = [0];
             while input.read_exact(&mut command).is_ok() {
-                if command[0] == 1 {
+                if command[0] == 1 && !print_url {
                     let _ = crate::launch::settings_url(&url);
                 }
             }
@@ -131,6 +137,7 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str) -> io::Result<bool> {
         "settings.js" => respond(&mut stream, "200 OK", "text/javascript; charset=utf-8", include_bytes!("../settings/settings.js"))?,
         "halo.png" => respond(&mut stream, "200 OK", "image/png", include_bytes!("../assets/halo.png"))?,
         "api/state" => json_response(&mut stream, "200 OK", &state())?,
+        "api/setup" => json_response(&mut stream, "200 OK", &setup_state())?,
         "api/ping" => respond(&mut stream, "204 No Content", "text/plain", b"")?,
         _ => {
             if let Some(logo) = route.strip_prefix("logos/").and_then(|name| name.strip_suffix(".png")).and_then(providers::brands::logo) {
@@ -177,7 +184,44 @@ fn state() -> Value {
             "desktop": p.open().app_id.is_some(), "cli": catalog::command(p.id()).is_some(),
         })
     }).collect();
-    json!({"revision": revision(&prefs), "preferences": prefs, "catalog": catalog, "startup": crate::startup_enabled()})
+    json!({
+        "revision": revision(&prefs), "preferences": prefs, "catalog": catalog,
+        "startup": crate::startup_enabled(), "first_run": !Preferences::path().exists(),
+        "setup": setup_state(),
+    })
+}
+
+fn setup_state() -> Value {
+    let connection = std::fs::read(crate::native_host::connection_path()).ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
+    let extension_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|dir| dir.join("extension")));
+    let extension_present = extension_dir.as_ref().is_some_and(|dir| dir.join("manifest.json").is_file());
+    let setup_urls = [
+        ("claude", "https://claude.ai/settings/usage"),
+        ("codex", "https://chatgpt.com/codex"),
+        ("gemini", "https://gemini.google.com/usage"),
+        ("muse", "https://muse.ai"),
+        ("cursor", "https://cursor.com/dashboard/usage"),
+        ("perplexity", "https://www.perplexity.ai/"),
+        ("grok", "https://grok.com/"),
+        ("le-chat", "https://chat.mistral.ai/"),
+        ("kimi", "https://www.kimi.com/membership/subscription?tab=quota"),
+    ];
+    let readings: serde_json::Map<_, _> = setup_urls.into_iter().map(|(id, url)| {
+        use providers::Provider;
+        let sample = match id {
+            "gemini" => providers::gemini::Gemini.fetch(),
+            "muse" => providers::muse::Muse.fetch(),
+            _ => providers::cached::web(id),
+        };
+        let timestamp = sample.ok().and_then(|usage| usage.sampled_at);
+        (id.to_string(), json!({"url":url, "sampled_at":timestamp}))
+    }).collect();
+    json!({
+        "extension_folder": extension_dir, "extension_present": extension_present,
+        "chrome_version": connection["version"], "checked_at": connection["checked_at"],
+        "readings": readings,
+    })
 }
 
 fn parse_update(input: &Value, current: &Value) -> Result<Preferences, (&'static str, Value)> {
@@ -187,6 +231,10 @@ fn parse_update(input: &Value, current: &Value) -> Result<Preferences, (&'static
     let Some(value) = input.get("preferences").filter(|v| v.is_object()) else {
         return Err(("400 Bad Request", json!({"error":"Settings could not be read."})));
     };
+    if !value["visible"].as_array().is_some_and(|ids| ids.iter().all(Value::is_string))
+        || !value["providers"].is_object() {
+        return Err(("400 Bad Request", json!({"error":"The widget apps could not be read."})));
+    }
     let updated = Preferences::parse(value.clone(), Value::Null);
     if value["custom"].as_object().is_none_or(|custom| custom.len() != updated.custom.len()) {
         return Err(("400 Bad Request", json!({"error":"Check the name and URL of your custom apps."})));

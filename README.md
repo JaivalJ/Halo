@@ -4,9 +4,11 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 
 ## Install
 
-1. Download the Windows ZIP from [GitHub Releases](https://github.com/JaivalJ/Halo/releases/latest) and extract the entire folder.
-2. Open `Halo.exe`. To launch it at login, right-click the widget, open **Settings**, and turn on **Start with Windows**.
-3. For browser tracking, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the packaged `extension` folder. Sign in on the provider’s site in that Chrome profile. After changing the extension files, reload the extension and refresh any open provider pages.
+1. Download the Windows ZIP from [GitHub Releases](https://github.com/JaivalJ/Halo/releases/latest) and choose **Extract All**. Keep the `extension` folder next to `Halo.exe`.
+2. Open `Halo.exe`. On a fresh install, Halo opens **Setup** in your default browser. Use **App library** to choose your apps, then **Save changes**.
+3. For browser usage, follow **Setup** in Chrome. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Open the usage page in that Chrome profile, sign in, and refresh it. **Check again** shows Halo’s last connection and recent readings for browser-tracked apps.
+
+When upgrading, quit Halo before replacing the app files. To update an existing Chrome extension, open the Extensions page and press **Reload** on Halo after replacing its files. Then refresh the provider tabs. Your Halo settings carry over when you open the new version.
 
 `SHA256SUMS.txt` contains the checksum for verifying the Windows ZIP.
 
@@ -14,7 +16,8 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 
 Right-click the widget and choose **Settings**. Halo opens the settings page in your default browser. It runs on your PC and stops serving the page after two minutes without requests. The desktop widget has no embedded browser.
 
-- **Apps** lets you search the provider library and turn each app on or off. Turned-on apps appear at the end of the widget. Every built-in app has its brand logo.
+- **Widget** shows the current order and a preview. Use the up and down arrows next to an app to reorder it.
+- **App library** lets you search for and turn on apps. Newly enabled apps appear at the end of the widget. Every built-in app has its brand logo.
 - **Display** controls the vertical, horizontal, or compact layout, the hover card, and which usage limit the pill highlights.
 - Each app’s **Options** include its **Usage source**, **Click action**, and **Accent color**. The color applies to the widget’s usage accents and leaves the logo artwork intact. **Use default** restores the app’s standard color.
 - **Usage source** can use a local CLI account, signed-in Chrome tab, API key, local usage file, or shortcut mode, depending on the app. **Click action** can open the browser, desktop app, or CLI. Automatic can jump back to a finished Claude Code or Codex session when its hook is configured.
@@ -34,7 +37,7 @@ Browser adapters sync from signed-in pages using the existing session. Account q
 
 ## Track a paid account or API balance
 
-Turn on the provider under **Settings → Apps**. In Windows, search for **Edit environment variables for your account**, add the named user variable with your own provider key, then quit and reopen Halo. Under the app’s **Options**, choose **Automatic** or **API key** as its usage source. Halo uses the key for read-only HTTPS requests to the provider, with no key stored in Halo’s settings or sent through the extension.
+Turn on the provider under **Settings → App library**. In Windows, search for **Edit environment variables for your account**, add the named user variable with your own provider key, then quit and reopen Halo. Under the app’s **Options**, choose **Automatic** or **API key** as its usage source. Halo uses the key for read-only HTTPS requests to the provider, with no key stored in Halo’s settings or sent through the extension.
 
 - **DeepSeek API** uses `DEEPSEEK_API_KEY` for its prepaid USD or CNY balance. The separate **DeepSeek** tile opens the chat product. [DeepSeek balance API](https://api-docs.deepseek.com/api/get-user-balance/)
 - **Kimi Code** uses `KIMI_CODE_API_KEY` for reported five-hour, weekly, and membership credit pools. International is the default. Set `KIMI_CODE_REGION` to `cn` for a China-region key. [Kimi Code account types](https://www.kimi.com/en/help/kimi-code/faq) · [Quota schemas](https://github.com/steipete/CodexBar/blob/main/docs/kimi.md)
@@ -62,7 +65,7 @@ Every listed provider can use a local JSON reading. Choose **Local usage file** 
 
 `resets_at` is optional and uses Unix seconds. Each limit takes `used_percent`, `remaining`, or `balance_minor` with `currency` set to `USD` or `CNY`. Balance values are integers in cents or fen.
 
-Use **Settings → Add custom app** to add a website shortcut. Custom apps also support a local usage file named after their generated ID. Previously configured custom apps from `providers.json` carry over.
+Use **App library → Add custom app** to add a website shortcut. Custom apps also support a local usage file named after their generated ID. Previously configured custom apps from `providers.json` carry over.
 
 ## Data and build
 
