@@ -184,7 +184,7 @@
   }
 
   async function refresh() {
-    if (fetching || document.visibilityState !== "visible" || Date.now() - lastAttempt < 15_000) return;
+    if (fetching || document.visibilityState !== "visible" || Date.now() - lastAttempt < 60_000) return;
     fetching = true;
     lastAttempt = Date.now();
     try {
@@ -209,7 +209,7 @@
     let renderTimer;
     const observer = new MutationObserver(() => {
       clearTimeout(renderTimer);
-      renderTimer = setTimeout(refresh, 15_000);
+      renderTimer = setTimeout(refresh, Math.max(1000, 60_000 - (Date.now() - lastAttempt)));
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   }

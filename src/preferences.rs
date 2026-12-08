@@ -85,10 +85,9 @@ impl Preferences {
         result.detail = Detail::read(value["detail"].as_str());
         result.summary = Summary::read(value["summary"].as_str());
         result.topmost = value["topmost"].as_bool().unwrap_or(true);
-        let known: Vec<_> = providers::all().iter().map(|entry| entry.id()).collect();
         if let Some(definitions) = value.get("custom").unwrap_or(&legacy_custom).as_object() {
             for (id, entry) in definitions {
-                if id.is_empty() || id.len() > 30 || known.contains(&id.as_str()) ||
+                if id.is_empty() || id.len() > 30 || providers::is_builtin(id) ||
                     !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') { continue; }
                 let Some(name) = entry["name"].as_str().map(str::trim).filter(|n| {
                     !n.is_empty() && n.chars().count() <= 38 && !n.chars().any(char::is_control)
@@ -104,14 +103,14 @@ impl Preferences {
         if let Some(list) = value["visible"].as_array() {
             result.visible.clear();
             for id in list.iter().filter_map(Value::as_str) {
-                if (known.contains(&id) || result.custom.contains_key(id)) && !result.enabled(id) {
+                if (providers::is_builtin(id) || result.custom.contains_key(id)) && !result.enabled(id) {
                     result.visible.push(id.to_string());
                 }
             }
         }
         if let Some(entries) = value["providers"].as_object() {
             for (id, entry) in entries {
-                if !known.contains(&id.as_str()) && !result.custom.contains_key(id) { continue; }
+                if !providers::is_builtin(id) && !result.custom.contains_key(id) { continue; }
                 let source = Source::read(entry["source"].as_str());
                 let click = Click::read(entry["click"].as_str());
                 let color = entry["color"].as_str().and_then(parse_color);

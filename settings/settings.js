@@ -83,6 +83,7 @@ function updatePreview() {
     const app = all.get(id);
     if (!app) continue;
     const tile = make("div", "preview-tile");
+    tile.dataset.app = id;
     const ring = make("span", "preview-ring");
     ring.style.setProperty("--app-color", accent(app));
     ring.append(logo(app));
@@ -150,7 +151,8 @@ function providerOptions(app, dot) {
   function renderColor() {
     reset.disabled = !settingsFor(app.id).color;
     dot.style.setProperty("--app-color", accent(app));
-    updatePreview();
+    $("preview-pill").querySelector('[data-app="' + CSS.escape(app.id) + '"] .preview-ring')
+      ?.style.setProperty("--app-color", accent(app));
     changed();
   }
   color.addEventListener("input", () => {

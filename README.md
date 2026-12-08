@@ -8,6 +8,8 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 2. Open `Halo.exe`. To launch it at login, right-click the widget, open **Settings**, and turn on **Start with Windows**.
 3. For browser tracking, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the packaged `extension` folder. Sign in on the provider’s site in that Chrome profile. After changing the extension files, reload the extension and refresh any open provider pages.
 
+`SHA256SUMS.txt` contains the checksum for verifying the Windows ZIP.
+
 ## Customize Halo
 
 Right-click the widget and choose **Settings**. Halo opens the settings page in your default browser. It runs on your PC and stops serving the page after two minutes without requests. The desktop widget has no embedded browser.
@@ -65,6 +67,8 @@ Use **Settings → Add custom app** to add a website shortcut. Custom apps also 
 ## Data and build
 
 Halo stores preferences and quota readings under `%APPDATA%\Halo`. Browser adapters send only the quota fields to the local widget. Login files and session values stay local except when Halo sends the relevant credentials to their issuing provider for the usage request. Halo has no telemetry server.
+
+The widget keeps browser launches, API polling, and the temporary settings server in separate processes that exit when their work finishes. Browser updates refresh local readings without repeating API requests.
 
 Build with stable Rust on Windows using `cargo build --release --locked`. To keep build files out of a synced checkout, set `CARGO_TARGET_DIR` before building. `tools/package.ps1` builds a portable ZIP with Halo and the companion extension. `cargo test --locked` and the Node fixtures in `tests` cover the settings, layouts, and browser-to-app data. After changing a logo PNG, run `python tools/make-brand-pixels.py` with Pillow installed to regenerate the widget’s logo pixels.
 

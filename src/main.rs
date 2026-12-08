@@ -7,6 +7,7 @@
 mod activity;
 mod gfx;
 mod http;
+mod launch;
 mod native_host;
 mod preferences;
 mod providers;
@@ -20,14 +21,13 @@ use std::io::Write;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering::SeqCst};
 use std::sync::{LazyLock, Mutex};
 use preferences::{Click, Detail, Preferences, Source};
 
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -35,7 +35,6 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-use windows_sys::Win32::UI::Shell::{ShellExecuteExW, ShellExecuteW, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 // ---- state ------------------------------------------------------------------
@@ -45,12 +44,12 @@ pub struct Status {
     pub name: String,
     pub color: u32,
     pub icon: providers::Icon,
-    pub open: providers::OpenTarget,
-    pub custom_url: Option<String>,
+    pub custom: bool,
     pub plan: Option<String>,
     pub limits: Vec<providers::Limit>,
     pub error: Option<String>,
     pub updated_at: Option<i64>,
+    pub from_browser: bool,
     pub open_only: bool,
     /// Finished sessions/chats you haven't looked at yet, oldest first.
     pub done: Vec<activity::Item>,
@@ -60,7 +59,9 @@ static STATE: Mutex<Vec<Status>> = Mutex::new(Vec::new());
 static PREFS: LazyLock<Mutex<Preferences>> = LazyLock::new(|| Mutex::new(Preferences::load()));
 static PILL_HWND: AtomicIsize = AtomicIsize::new(0);
 static FETCHING: AtomicBool = AtomicBool::new(false);
-static FETCH_REQUESTED: AtomicBool = AtomicBool::new(false);
+static FETCH_REQUESTED: AtomicU8 = AtomicU8::new(0);
+const FETCH_BROWSER: u8 = 1;
+const FETCH_ALL: u8 = 2;
 
 thread_local! {
     static CARD: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -122,7 +123,24 @@ fn main() {
         activity::run_hook();
         return;
     }
-    let open_settings = std::env::args_os().nth(1).is_some_and(|arg| arg == "--settings");
+    let mut args = std::env::args().skip(1);
+    let mode = args.next();
+    match mode.as_deref() {
+        Some("--settings-host") => {
+            if settings_web::run().is_err() {
+                launch::message("Halo could not start the settings page.");
+            }
+            return;
+        }
+        Some("--open-settings-url") => { launch::run_settings_url(); return; }
+        Some("--open-provider") => {
+            if let Some(id) = args.next() { launch::run_provider(&id); }
+            return;
+        }
+        Some("--http-get") => { http::run_worker(); return; }
+        _ => {}
+    }
+    let open_settings = mode.as_deref() == Some("--settings");
     unsafe {
         // Only one copy at a time (matters with "Start with Windows"). Launching it again
         // brings the running widget back instead of silently doing nothing.
@@ -145,12 +163,12 @@ fn main() {
                 name: p.name().into(),
                 color: p.color(),
                 icon: p.icon(),
-                open: p.open(),
-                custom_url: None,
+                custom: false,
                 plan: None,
                 limits: Vec::new(),
                 error: None,
                 updated_at: None,
+                from_browser: false,
                 open_only: !providers::has_automatic_usage(p.id()),
                 done: Vec::new(),
             })
@@ -308,7 +326,7 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             0
         }
         WM_APP_REFRESH => {
-            spawn_fetch();
+            queue_fetch(FETCH_BROWSER);
             0
         }
         WM_APP_OPEN_SETTINGS => {
@@ -439,20 +457,18 @@ fn visible_rows<'a>(st: &'a [Status], prefs: &Preferences) -> Vec<&'a Status> {
 }
 
 fn apply_provider_preferences(st: &mut Vec<Status>, prefs: &Preferences) {
-    st.retain(|item| item.custom_url.is_none() || prefs.custom.contains_key(&item.id));
+    st.retain(|item| !item.custom || prefs.custom.contains_key(&item.id));
     for (id, custom) in &prefs.custom {
         let icon = providers::Icon::Letter(custom.name.chars().next().unwrap_or('A'));
         if let Some(item) = st.iter_mut().find(|item| item.id == *id) {
             item.name.clone_from(&custom.name);
-            item.custom_url = Some(custom.url.clone());
             item.icon = icon;
             continue;
         }
         st.push(Status {
             id: id.clone(), name: custom.name.clone(), color: 0xFF9C_B4E8, icon,
-            open: providers::OpenTarget { app_id: None, url: None },
-            custom_url: Some(custom.url.clone()), plan: None, limits: vec![],
-            error: None, updated_at: None, open_only: true, done: vec![],
+            custom: true, plan: None, limits: vec![],
+            error: None, updated_at: None, from_browser: false, open_only: true, done: vec![],
         });
     }
     for row in st {
@@ -590,34 +606,8 @@ unsafe fn open_provider(id: &str) {
         drop(st);
         render_pill();
     }
-    let (open, custom_url) = {
-        let st = STATE.lock().unwrap();
-        (st[row].open, st[row].custom_url.clone())
-    };
-    let _com = ShellApartment::enter();
-    if click == Click::Cli {
-        if let Some(command) = providers::catalog::command(id) {
-            let args = wide(&format!("/d /k {command}"));
-            ShellExecuteW(null_mut(), wide("open").as_ptr(), wide("cmd.exe").as_ptr(), args.as_ptr(), null(), SW_SHOWNORMAL);
-        }
-        return;
-    }
-    if let Some(id) = open.app_id.filter(|_| matches!(click, Click::Automatic | Click::Desktop)) {
-        let file = wide(&format!("shell:AppsFolder\\{id}"));
-        let mut info: SHELLEXECUTEINFOW = zeroed();
-        info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_FLAG_NO_UI;
-        info.lpFile = file.as_ptr();
-        info.nShow = SW_SHOWNORMAL;
-        if ShellExecuteExW(&mut info) != 0 {
-            return;
-        }
-    }
-    if click == Click::Desktop {
-        MessageBoxW(pill_hwnd(), wide("Windows could not open the desktop app. Check that it is installed.").as_ptr(),
-            wide("Halo").as_ptr(), MB_OK | MB_ICONINFORMATION);
-    } else if let Some(url) = custom_url.as_deref().or(open.url) {
-        ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), null(), null(), SW_SHOWNORMAL);
+    if launch::provider(id).is_err() {
+        launch::message("Halo could not open this app.");
     }
 }
 
@@ -753,50 +743,84 @@ unsafe fn monitor_area(monitor: HMONITOR) -> RECT {
 // ---- fetching ---------------------------------------------------------------
 
 fn spawn_fetch() {
-    if FETCHING.swap(true, SeqCst) {
-        FETCH_REQUESTED.store(true, SeqCst);
-        return;
+    queue_fetch(FETCH_ALL);
+}
+
+fn queue_fetch(kind: u8) {
+    FETCH_REQUESTED.fetch_or(kind, SeqCst);
+    if FETCHING.swap(true, SeqCst) { return; }
+    if std::thread::Builder::new().name("halo-refresh".into()).stack_size(256 * 1024)
+        .spawn(|| loop {
+            let requested = FETCH_REQUESTED.swap(0, SeqCst);
+            if requested != 0 {
+                fetch_usage(requested & FETCH_ALL == 0);
+                continue;
+            }
+            FETCHING.store(false, SeqCst);
+            if FETCH_REQUESTED.load(SeqCst) == 0 || FETCHING.swap(true, SeqCst) { break; }
+        }).is_err() {
+        FETCHING.store(false, SeqCst);
     }
+}
+
+fn fetch_usage(browser_only: bool) {
     let prefs = PREFS.lock().unwrap().clone();
-    std::thread::spawn(move || {
-        let known = providers::all();
-        let results: Vec<_> = prefs.visible.iter().map(|id| {
-            let source = prefs.provider(id).source;
-            let result = match known.iter().find(|p| p.id() == id) {
-                Some(provider) => providers::usage_from(provider.as_ref(), source),
-                None if source == Source::File => providers::cached::file(id),
-                None => Ok(providers::Usage::new(None, vec![])),
-            };
-            (id, source, result)
-        }).collect();
-        {
-            let current = PREFS.lock().unwrap();
-            let mut st = STATE.lock().unwrap();
-            for (id, source, result) in results {
-                if !current.enabled(id) || current.provider(id).source != source { continue; }
-                let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
-                match result {
-                    Ok(u) => {
-                        let now = timefmt::now();
-                        status.error = u.browser_notice(now);
-                        status.plan = u.plan;
-                        status.limits = u.limits;
-                        status.open_only = status.limits.is_empty();
-                        status.updated_at = (!status.open_only).then_some(u.sampled_at.unwrap_or(now));
+    let known = providers::all();
+    let results: Vec<_> = prefs.visible.iter().filter_map(|id| {
+        let source = prefs.provider(id).source;
+        if browser_only && !preferences::allows_browser(id, &prefs) { return None; }
+        let selected = if browser_only { Source::Browser } else { source };
+        let result = match known.iter().find(|p| p.id() == id) {
+            Some(provider) => providers::usage_from(provider.as_ref(), selected),
+            None if selected == Source::File => providers::cached::file(id),
+            None => Ok(providers::Usage::new(None, vec![])),
+        };
+        Some((id, source, result))
+    }).collect();
+    let changed = {
+        let current = PREFS.lock().unwrap();
+        let mut st = STATE.lock().unwrap();
+        let mut changed = false;
+        for (id, source, result) in results {
+            if !current.enabled(id) || current.provider(id).source != source { continue; }
+            let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
+            match result {
+                Ok(u) => {
+                    // Browser sync updates the caches without repeating network requests.
+                    // In Automatic, a good local Codex reading still outranks its web fallback.
+                    if browser_only && id == "codex" && source == Source::Automatic
+                        && !status.from_browser && status.updated_at.is_some() && status.error.is_none() {
+                        continue;
                     }
-                    // Keep the last good numbers on screen and show why they're stale.
-                    Err(e) => status.error = Some(e),
+                    let now = timefmt::now();
+                    let notice = u.browser_notice(now);
+                    let from_browser = u.sampled_at.is_some();
+                    let updated_at = (!u.limits.is_empty()).then_some(u.sampled_at.unwrap_or(now));
+                    if (status.from_browser, status.updated_at, &status.error, &status.plan, &status.limits)
+                        == (from_browser, updated_at, &notice, &u.plan, &u.limits) {
+                        continue;
+                    }
+                    status.error = notice;
+                    status.plan = u.plan;
+                    status.limits = u.limits;
+                    status.open_only = status.limits.is_empty();
+                    status.updated_at = updated_at;
+                    status.from_browser = from_browser;
+                    changed = true;
                 }
+                // A failed browser read is incidental to the other provider's cache write.
+                Err(e) if !browser_only && status.error.as_ref() != Some(&e) => {
+                    status.error = Some(e);
+                    changed = true;
+                }
+                Err(_) => {}
             }
         }
-        FETCHING.store(false, SeqCst);
-        unsafe {
-            PostMessageW(pill_hwnd(), WM_APP_DATA, 0, 0);
-        }
-        if FETCH_REQUESTED.swap(false, SeqCst) {
-            spawn_fetch();
-        }
-    });
+        changed
+    };
+    if changed {
+        unsafe { PostMessageW(pill_hwnd(), WM_APP_DATA, 0, 0) };
+    }
 }
 
 // ---- position ---------------------------------------------------------------
@@ -865,30 +889,10 @@ const ID_REFRESH: usize = 2;
 const ID_HIDE: usize = 3;
 const ID_EXIT: usize = 4;
 
-struct ShellApartment(bool);
-
-impl ShellApartment {
-    fn enter() -> Self {
-        Self(unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _) } >= 0)
+fn open_settings_page() {
+    if settings_web::open().is_err() {
+        launch::message("Halo could not start the settings page.");
     }
-}
-
-impl Drop for ShellApartment {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
-unsafe fn open_settings_page() {
-    let _com = ShellApartment::enter();
-    if let Ok(url) = settings_web::open() {
-        let opened = ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&url).as_ptr(), null(), null(), SW_SHOWNORMAL);
-        if opened as isize > 32 { return; }
-    }
-    MessageBoxW(pill_hwnd(), wide("Halo could not open settings in your browser.").as_ptr(),
-        wide("Halo").as_ptr(), MB_OK | MB_ICONERROR);
 }
 
 unsafe fn show_menu(hwnd: HWND) {
@@ -929,6 +933,7 @@ unsafe fn reload_preferences() {
                 status.limits.clear();
                 status.error = None;
                 status.updated_at = None;
+                status.from_browser = false;
                 status.open_only = source == Source::Shortcut || source == Source::Automatic && !providers::has_automatic_usage(&status.id);
                 refetch |= next.enabled(&status.id);
             }

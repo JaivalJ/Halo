@@ -18,6 +18,8 @@
   let client = null;
   let fetcher = null; // { fn, key }: Muse's own query for usage
   let primed = false;
+  let refreshing = false;
+  let unsubscribe;
 
   const isUsageQuery = (q) => q.queryKey.includes("subscription") && q.queryKey.includes("agreement");
 
@@ -45,6 +47,8 @@
   function remember(q) {
     if (!fetcher && q && isUsageQuery(q) && q.options && q.options.queryFn) {
       fetcher = { fn: q.options.queryFn, key: q.queryKey };
+      unsubscribe?.();
+      unsubscribe = undefined;
     }
   }
 
@@ -90,15 +94,19 @@
   }
 
   async function tick() {
+    if (refreshing || signal.aborted) return;
     const c = findClient();
     if (!c) return;
-    c.getQueryCache().getAll().forEach(remember);
-    if (!fetcher) await primeViaSettings(c);
-    if (signal.aborted || !fetcher) return;
+    refreshing = true;
     try {
+      if (!fetcher) c.getQueryCache().getAll().forEach(remember);
+      if (!fetcher) await primeViaSettings(c);
+      if (signal.aborted || !fetcher) return;
       send(await c.fetchQuery({ queryKey: fetcher.key, queryFn: fetcher.fn, staleTime: 0 }));
     } catch (e) {
       /* Muse offline or signed out; try again next tick */
+    } finally {
+      refreshing = false;
     }
   }
 
@@ -107,13 +115,13 @@
     const c = findClient();
     if (!c) return;
     clearInterval(boot);
-    const unsubscribe = c.getQueryCache().subscribe((ev) => {
+    unsubscribe = c.getQueryCache().subscribe((ev) => {
       if (ev && ev.query && !fetcher) {
         remember(ev.query);
         if (fetcher) tick();
       }
     });
-    signal.addEventListener("abort", unsubscribe, { once: true });
+    signal.addEventListener("abort", () => unsubscribe?.(), { once: true });
     tick();
   }, 3000);
   const poll = setInterval(tick, EVERY_MS);
@@ -130,56 +138,100 @@
 // Muse shows a Stop button (data-testid hatch-composer-stop-button) while a reply streams;
 // a reply counts as finished once the last message has settled with no Stop button for 2 s.
   const SETTLE_MS = 2000;
+  const BUBBLE = ".hatch-chat-groupable-bubble";
+  const STOP = '[data-testid="hatch-composer-stop-button"]';
+  const chatSelector = BUBBLE + ", " + STOP;
   const lookingAtMuse = () => document.visibilityState === "visible" && document.hasFocus();
-  const generating = () => !!document.querySelector('[data-testid="hatch-composer-stop-button"]');
   const lastMessage = () => {
-    const all = document.querySelectorAll(".hatch-chat-groupable-bubble");
+    const all = document.querySelectorAll(BUBBLE);
     return all.length ? all[all.length - 1].innerText.trim() : "";
   };
 
-  let seenText = null; // last message as of when it was reported or looked at
+  function fingerprint(text) {
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return text.length + ":" + hash;
+  }
+
+  let seen = null;
   let candidate = null;
   let since = 0;
   let unseen = false;
+  let chatTimer;
 
   const post = (chat_event, label) =>
     window.postMessage({ __halo: "muse-chat", chat_event, label: label || "" }, location.origin);
 
-  const chat = setInterval(() => {
+  function scheduleChat(delay = 150) {
+    if (chatTimer !== undefined || signal.aborted) return;
+    chatTimer = setTimeout(() => {
+      chatTimer = undefined;
+      checkChat();
+    }, delay);
+  }
+
+  function checkChat() {
+    if (signal.aborted) return;
     const text = lastMessage();
-    if (seenText === null) {
-      if (text) seenText = text; // whatever is there on load counts as already seen
+    const hash = fingerprint(text);
+    if (seen === null) {
+      if (text) seen = hash;
       return;
     }
     if (lookingAtMuse()) {
-      seenText = text;
+      seen = hash;
       candidate = null;
       return;
     }
-    if (generating() || !text || text === seenText) {
+    if (document.querySelector(STOP) || !text || hash === seen) {
       candidate = null;
       return;
     }
-    if (text !== candidate) {
-      candidate = text;
+    if (hash !== candidate) {
+      candidate = hash;
       since = Date.now();
+      scheduleChat(SETTLE_MS);
       return;
     }
-    if (Date.now() - since >= SETTLE_MS) {
-      seenText = text;
-      candidate = null;
-      unseen = true;
-      post("done", text.split("\n").find((l) => l.trim()) || "Reply ready");
+    const remaining = SETTLE_MS - (Date.now() - since);
+    if (remaining > 0) {
+      scheduleChat(remaining);
+      return;
     }
-  }, 1000);
+    seen = hash;
+    candidate = null;
+    unseen = true;
+    const firstLine = text.indexOf("\n");
+    post("done", text.slice(0, firstLine === -1 ? 200 : Math.min(firstLine, 200)) || "Reply ready");
+  }
+
+  const containsChat = node => node.nodeType === 1 && (node.matches(chatSelector) || node.querySelector(chatSelector));
+  const chatObserver = new MutationObserver(records => {
+    const changed = records.some(record => {
+      if (record.type === "attributes") return true;
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (target?.closest(chatSelector)) return true;
+      return Array.prototype.some.call(record.addedNodes, containsChat)
+        || Array.prototype.some.call(record.removedNodes, containsChat);
+    });
+    if (changed) scheduleChat();
+  });
+  chatObserver.observe(document.body, {
+    subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-testid"],
+  });
+  checkChat();
 
   const back = () => {
     if (unseen && lookingAtMuse()) {
       unseen = false;
       post("seen");
     }
+    scheduleChat();
   };
   window.addEventListener("focus", back, { signal });
   document.addEventListener("visibilitychange", back, { signal });
-  signal.addEventListener("abort", () => clearInterval(chat), { once: true });
+  signal.addEventListener("abort", () => {
+    chatObserver.disconnect();
+    clearTimeout(chatTimer);
+  }, { once: true });
 })();

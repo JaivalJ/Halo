@@ -111,6 +111,14 @@ async function main() {
     fs.mkdirSync(haloDir);
     fs.writeFileSync(path.join(haloDir, "preferences.json"), '{"visible":["perplexity","kimi"]}');
     const exe = process.argv[2] ?? path.join(root, "target", "release", "halo.exe");
+    const rejected = spawnSync(exe, ["--http-get"], {
+      input: JSON.stringify({ host: "example.org", path: "/", headers: [] }),
+      timeout: 5000,
+    });
+    assert.ifError(rejected.error);
+    assert.equal(rejected.status, 0);
+    assert.deepEqual(rejected.stdout, Buffer.from([0, 0]));
+
     function send(payload) {
       const body = Buffer.from(JSON.stringify(payload));
       const header = Buffer.alloc(4);

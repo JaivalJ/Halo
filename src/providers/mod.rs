@@ -14,6 +14,7 @@ use crate::http;
 use serde_json::Value;
 use std::path::PathBuf;
 
+#[derive(PartialEq)]
 pub struct Limit {
     /// Short label shown in the widget, e.g. "5h", "7d".
     pub label: String,
@@ -22,6 +23,7 @@ pub struct Limit {
     pub resets_at: Option<i64>,
 }
 
+#[derive(PartialEq)]
 pub enum Reading {
     PercentUsed(f64),
     CountLeft(u64),
@@ -106,6 +108,11 @@ pub fn all() -> Vec<Box<dyn Provider>> {
     ];
     providers.extend(catalog::SERVICES.iter().map(|entry| Box::new(catalog::CatalogProvider(entry)) as Box<dyn Provider>));
     providers
+}
+
+pub fn is_builtin(id: &str) -> bool {
+    matches!(id, "claude" | "codex" | "muse" | "gemini")
+        || catalog::SERVICES.iter().any(|entry| entry.id == id)
 }
 
 pub fn usage_from(provider: &dyn Provider, source: crate::preferences::Source) -> Result<Usage, String> {

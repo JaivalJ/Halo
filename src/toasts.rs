@@ -72,12 +72,11 @@ fn filetime_now() -> i64 {
 
 struct Toast {
     id: i64,
-    arrived: i64,
-    handler: String,
-    payload: String,
+    provider: &'static str,
+    title: String,
 }
 
-fn new_toasts(sql: &Sqlite, path: &[u8], since: i64) -> Vec<Toast> {
+fn new_toasts(sql: &Sqlite, path: &[u8], since: &mut i64) -> Vec<Toast> {
     let mut out = Vec::new();
     unsafe {
         let mut db: Db = null_mut();
@@ -92,22 +91,22 @@ fn new_toasts(sql: &Sqlite, path: &[u8], since: i64) -> Vec<Toast> {
                   WHERE n.Type = 'toast' AND n.ArrivalTime > ?1 ORDER BY n.ArrivalTime\0";
         let mut st: Stmt = null_mut();
         if (sql.prepare)(db, q.as_ptr(), -1, &mut st, null_mut()) == 0 {
-            (sql.bind_i64)(st, 1, since);
+            (sql.bind_i64)(st, 1, *since);
             while (sql.step)(st) == SQLITE_ROW {
-                let text = |col: i32| {
-                    let p = (sql.col_text)(st, col);
-                    if p.is_null() {
-                        String::new()
-                    } else {
-                        std::ffi::CStr::from_ptr(p as *const _).to_string_lossy().into_owned()
-                    }
+                *since = (*since).max((sql.col_i64)(st, 1));
+                let handler = (sql.col_text)(st, 2);
+                if handler.is_null() { continue; }
+                let handler = std::ffi::CStr::from_ptr(handler.cast()).to_string_lossy();
+                let Some(provider) = provider_of(&handler) else { continue };
+                let payload = (sql.col_blob)(st, 3).cast::<u8>();
+                let title = if payload.is_null() {
+                    title_of("")
+                } else {
+                    let bytes = (sql.col_bytes)(st, 3).max(0) as usize;
+                    // Borrow SQLite's row buffer. Keep only the title after stepping to the next row.
+                    title_of(&String::from_utf8_lossy(std::slice::from_raw_parts(payload, bytes)))
                 };
-                let blob = {
-                    let p = (sql.col_blob)(st, 3) as *const u8;
-                    let n = (sql.col_bytes)(st, 3).max(0) as usize;
-                    if p.is_null() { String::new() } else { String::from_utf8_lossy(std::slice::from_raw_parts(p, n)).into_owned() }
-                };
-                out.push(Toast { id: (sql.col_i64)(st, 0), arrived: (sql.col_i64)(st, 1), handler: text(2), payload: blob });
+                out.push(Toast { id: (sql.col_i64)(st, 0), provider, title });
             }
             (sql.finalize)(st);
         }
@@ -149,7 +148,7 @@ fn title_of(payload: &str) -> String {
 }
 
 pub fn spawn_watcher() {
-    std::thread::spawn(|| {
+    let _ = std::thread::Builder::new().name("halo-notifications".into()).stack_size(256 * 1024).spawn(|| {
         let Some(sql) = Sqlite::load() else { return };
         let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
         let mut path = format!("{local}\\Microsoft\\Windows\\Notifications\\wpndatabase.db").into_bytes();
@@ -158,7 +157,7 @@ pub fn spawn_watcher() {
         let mut since = filetime_now();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(POLL_MS));
-            let toasts = new_toasts(&sql, &path, since);
+            let toasts = new_toasts(&sql, &path, &mut since);
             if toasts.is_empty() {
                 continue;
             }
@@ -166,14 +165,12 @@ pub fn spawn_watcher() {
             let mut changed = false;
             {
                 let mut st = STATE.lock().unwrap();
-                for t in &toasts {
-                    since = since.max(t.arrived);
-                    let Some(provider) = provider_of(&t.handler) else { continue };
-                    if front == Some(provider) {
+                for toast in toasts {
+                    if front == Some(toast.provider) {
                         continue; // you're already looking at it
                     }
-                    let Some(row) = activity::row_for(&st, provider) else { continue };
-                    activity::add_app_item(&mut st, row, format!("toast:{}", t.id), title_of(&t.payload));
+                    let Some(row) = activity::row_for(&st, toast.provider) else { continue };
+                    activity::add_app_item(&mut st, row, format!("toast:{}", toast.id), toast.title);
                     changed = true;
                 }
                 if changed {

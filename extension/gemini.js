@@ -16,11 +16,11 @@
     return account && /^\d+$/.test(account) ? "/u/" + account + "/usage" : "/usage";
   }
 
-  function readUsage(html) {
-    // The page streams its bootstrap JSON in ordered chunks across script tags.
-    // Parse data only and leave script markup inert.
-    const chunks = [];
-    for (const [, source] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+  function collectChunks(html, chunks) {
+    let consumed = 0;
+    for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+      consumed = match.index + match[0].length;
+      const source = match[1];
       const script = source.trim();
       if (!script.startsWith("{") || !script.includes('"chunk"')) continue;
       let events;
@@ -33,6 +33,23 @@
       for (const event of events) {
         if (event?.kind === "chunk" && typeof event.chunk === "string") chunks.push(event.chunk);
       }
+    }
+    return consumed;
+  }
+
+  async function readUsage(response) {
+    // Keep the ordered bootstrap chunks and discard the rest as it arrives.
+    const chunks = [];
+    if (response.body && typeof TextDecoderStream === "function") {
+      let tail = "";
+      for await (const fragment of response.body.pipeThrough(new TextDecoderStream())) {
+        const html = tail + fragment;
+        const rest = html.slice(collectChunks(html, chunks));
+        const partialScript = rest.search(/<script\b/i);
+        tail = partialScript === -1 ? rest.slice(-7) : rest.slice(partialScript);
+      }
+    } else {
+      collectChunks(await response.text(), chunks);
     }
     if (!chunks.length) return null;
 
@@ -126,7 +143,7 @@
     if (pending || visiblePending) return;
     if (!isActive()) return syncVisibleUsage();
     const path = usagePath();
-    if (lastAttempt?.path === path && Date.now() - lastAttempt.at < 15_000) return;
+    if (lastAttempt?.path === path && Date.now() - lastAttempt.at < 60_000) return;
     pending = true;
     lastAttempt = { path, at: Date.now() };
     networkPath = undefined;
@@ -138,7 +155,7 @@
         signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok || new URL(response.url).origin !== location.origin) return;
-      const usage = readUsage(await response.text());
+      const usage = await readUsage(response);
       if (usage && isActive() && path === usagePath()) {
         const reply = await chrome.runtime.sendMessage({ type: "gemini-usage", usage });
         if (reply?.ok) networkPath = path;

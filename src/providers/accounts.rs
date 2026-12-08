@@ -36,6 +36,14 @@ pub fn key_name(id: &str) -> Option<&'static str> {
     account(id).map(|account| account.key)
 }
 
+pub fn serves(host: &str, path: &str) -> bool {
+    if matches!((host, path), ("api.kimi.com", "/coding/v1/usages") | ("api.minimaxi.com", "/v1/token_plan/remains")) {
+        return true;
+    }
+    super::catalog::SERVICES.iter().filter_map(|entry| account(entry.id))
+        .any(|account| (host, path) == (account.host, account.path))
+}
+
 pub fn fetch(id: &str) -> Result<Usage, String> {
     let account = account(id).ok_or("API source unavailable")?;
     let key = std::env::var(account.key).unwrap_or_default();

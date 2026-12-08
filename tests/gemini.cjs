@@ -22,7 +22,7 @@ function usagePage(pools, { nested = true } = {}) {
 }
 
 async function runContentScript(html, {
-  focused = true, responseOrigin = origin, page = "/u/2/app", rows = [],
+  focused = true, responseOrigin = origin, page = "/u/2/app", rows = [], streamed = false,
 } = {}) {
   const requests = [];
   const messages = [];
@@ -35,6 +35,7 @@ async function runContentScript(html, {
     Date: FixtureDate,
     URL,
     URLSearchParams,
+    TextDecoderStream,
     location: new URL(origin + page),
     document: {
       body: {},
@@ -51,7 +52,18 @@ async function runContentScript(html, {
     setInterval(_refresh, ms) { assert.equal(ms, 5 * 60 * 1000); },
     fetch: async (url, options) => {
       requests.push({ url: url.href, credentials: options.credentials });
-      return { ok: true, url: responseOrigin + "/usage", text: async () => html };
+      const response = { ok: true, url: responseOrigin + "/usage", text: async () => html };
+      if (streamed) {
+        response.text = () => { throw new Error("The full page should not be buffered"); };
+        response.body = new ReadableStream({
+          start(controller) {
+            const bytes = new TextEncoder().encode(html);
+            for (let i = 0; i < bytes.length; i += 9) controller.enqueue(bytes.subarray(i, i + 9));
+            controller.close();
+          },
+        });
+      }
+      return response;
     },
     chrome: { runtime: { sendMessage: async message => {
       messages.push(message);
@@ -94,10 +106,16 @@ async function testMusePageDisconnect() {
   const window = new EventTarget();
   const document = new EventTarget();
   const intervals = new Map();
+  const timers = new Map();
   const messages = [];
   let nextTimer = 0;
   let unsubscribed = false;
   let completeQuery;
+  let mutation;
+  let observerStopped = false;
+  let text = "Existing reply";
+  let generating = false;
+  let now = 0;
   const query = {
     queryKey: ["subscription", "agreement"],
     options: { queryFn() {} },
@@ -110,23 +128,59 @@ async function testMusePageDisconnect() {
     fetchQuery: () => new Promise(resolve => { completeQuery = resolve; }),
   };
   document.getElementById = () => null;
+  document.querySelectorAll = () => [{ innerText: text }];
+  document.querySelector = () => generating ? {} : null;
+  document.visibilityState = "hidden";
+  document.hasFocus = () => document.visibilityState === "visible";
   document.body = { children: [], __reactContainer$test: { memoizedProps: { client } } };
   window.postMessage = message => messages.push(message);
   vm.runInNewContext(source("page.js"), {
     AbortController, window, document, location: new URL("https://muse.ai/?__pwa=1"),
+    Date: { now: () => now },
+    MutationObserver: class {
+      constructor(callback) { mutation = callback; }
+      observe() {}
+      disconnect() { observerStopped = true; }
+    },
     setInterval(callback, ms) { intervals.set(++nextTimer, { callback, ms }); return nextTimer; },
     clearInterval(timer) { intervals.delete(timer); },
+    setTimeout(callback, ms) { timers.set(++nextTimer, { callback, ms }); return nextTimer; },
+    clearTimeout(timer) { timers.delete(timer); },
   });
-  assert.equal(intervals.size, 3);
+  assert.equal(intervals.size, 2);
+  const runTimer = () => {
+    const [id, timer] = timers.entries().next().value;
+    timers.delete(id);
+    now += timer.ms;
+    timer.callback();
+  };
+  const mutate = () => mutation([{ target: { nodeType: 1, closest: () => true } }]);
+  assert.equal(timers.size, 0);
+  generating = true;
+  text = "A new reply\n" + "details ".repeat(20_000);
+  mutate();
+  runTimer();
+  assert.deepEqual(messages, []);
+  generating = false;
+  mutate();
+  runTimer();
+  runTimer();
+  assert.equal(messages[0].chat_event, "done");
+  assert.equal(messages[0].label, "A new reply");
+  document.visibilityState = "visible";
+  window.dispatchEvent(new Event("focus"));
+  assert.equal(messages[1].chat_event, "seen");
   [...intervals.values()].find(timer => timer.ms === 3000).callback();
   const signal = new Event("message");
   Object.assign(signal, { source: window, origin: "https://muse.ai", data: { __halo: "muse-disconnect" } });
   window.dispatchEvent(signal);
   assert.equal(intervals.size, 0);
+  assert.equal(timers.size, 0);
+  assert.equal(observerStopped, true);
   assert.equal(unsubscribed, true);
   completeQuery({ usage: { percentUsed: 10 } });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(messages, []);
+  assert.equal(messages.length, 2);
 }
 
 async function main() {
@@ -142,6 +196,8 @@ async function main() {
     weekly: { used_percent: 43, resets_at: null },
   };
   assert.deepEqual(messages, [{ type: "gemini-usage", usage }]);
+  const streamed = await runContentScript("<header>" + "outside script ".repeat(70) + html, { streamed: true });
+  assert.deepEqual(streamed.messages, [{ type: "gemini-usage", usage }]);
   const legacy = usagePage([{ poolType: "GXU_WEEKLY", percentageUsed: 0.43 }], { nested: false });
   assert.deepEqual((await runContentScript(legacy)).messages, [{
     type: "gemini-usage", usage: { weekly: usage.weekly },

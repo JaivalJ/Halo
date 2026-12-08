@@ -7,23 +7,32 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::io::AsRawSocket;
+use std::process::{Child, Stdio};
+use std::ptr::null;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Networking::WinSock::{WSAPoll, WSAPOLLFD, POLLRDNORM};
 use windows_sys::Win32::System::Com::CoCreateGuid;
-use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 
 const MAX_HEADER: u64 = 8 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 const IDLE: Duration = Duration::from_secs(120);
 const TIMEOUT: Duration = Duration::from_secs(2);
-static OPEN: Mutex<Option<String>> = Mutex::new(None);
+static OPEN: Mutex<Option<Child>> = Mutex::new(None);
 
-pub fn open() -> io::Result<String> {
+pub fn open() -> io::Result<()> {
     let mut open = OPEN.lock().unwrap();
-    if let Some(url) = open.as_ref() {
-        return Ok(url.clone());
+    if let Some(child) = open.as_mut() {
+        if child.try_wait()?.is_none() && child.stdin.as_mut().is_some_and(|pipe| pipe.write_all(&[1]).is_ok()) {
+            return Ok(());
+        }
     }
+    *open = Some(crate::launch::worker("--settings-host")?.stdin(Stdio::piped()).spawn()?);
+    Ok(())
+}
+
+pub fn run() -> io::Result<()> {
     let mut guid = unsafe { std::mem::zeroed::<windows_sys::core::GUID>() };
     if unsafe { CoCreateGuid(&mut guid) } < 0 {
         return Err(io::Error::other("Could not create the settings address"));
@@ -33,13 +42,21 @@ pub fn open() -> io::Result<String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let host = listener.local_addr()?.to_string();
     let url = format!("http://{host}{prefix}");
-    std::thread::Builder::new().name("halo-settings".into()).stack_size(256 * 1024)
+    crate::launch::settings_url(&url)?;
+    // Reopen the address on later clicks. The pipe closes if the widget exits.
+    std::thread::Builder::new().name("halo-settings-control".into()).stack_size(128 * 1024)
         .spawn(move || {
-            serve(listener, &host, &prefix);
-            *OPEN.lock().unwrap() = None;
+            let mut input = io::stdin().lock();
+            let mut command = [0];
+            while input.read_exact(&mut command).is_ok() {
+                if command[0] == 1 {
+                    let _ = crate::launch::settings_url(&url);
+                }
+            }
+            std::process::exit(0);
         })?;
-    *open = Some(url.clone());
-    Ok(url)
+    serve(listener, &host, &prefix);
+    Ok(())
 }
 
 fn serve(listener: TcpListener, host: &str, prefix: &str) {
@@ -178,7 +195,12 @@ fn update_preferences(input: Value) -> (&'static str, Value) {
     if updated.save().is_err() {
         return ("500 Internal Server Error", json!({"error":"Windows could not save Halo settings."}));
     }
-    unsafe { PostMessageW(crate::pill_hwnd(), crate::WM_APP_SETTINGS_CHANGED, 0, 0) };
+    unsafe {
+        let pill = FindWindowW(crate::wide("HaloPill").as_ptr(), null());
+        if !pill.is_null() {
+            PostMessageW(pill, crate::WM_APP_SETTINGS_CHANGED, 0, 0);
+        }
+    }
     let preferences = updated.to_json();
     ("200 OK", json!({"revision": revision(&preferences), "preferences": preferences}))
 }

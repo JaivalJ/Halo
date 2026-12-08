@@ -1,10 +1,15 @@
 //! Minimal HTTPS GET on top of WinHTTP (built into Windows: OS TLS, system proxy).
 
 use std::ffi::c_void;
+use std::io::{self, Read, Write};
+use std::process::Stdio;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::SYSTEMTIME;
 use windows_sys::Win32::Networking::WinHttp::*;
+
+const MAX_REQUEST: u64 = 64 * 1024;
+const MAX_BODY: usize = 1024 * 1024;
 
 pub enum Error {
     Status(u16),
@@ -35,6 +40,68 @@ fn ok(b: i32) -> Result<(), Error> {
 }
 
 pub fn get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String, Error> {
+    let request = serde_json::json!({"host": host, "path": path, "headers": headers});
+    let mut child = crate::launch::worker("--http-get").map_err(|_| Error::Network)?
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|_| Error::Network)?;
+    let sent = child.stdin.take().is_some_and(|mut pipe| serde_json::to_writer(&mut pipe, &request).is_ok());
+    let output = child.wait_with_output().map_err(|_| Error::Network)?;
+    if !sent || !output.status.success() { return Err(Error::Network); }
+    let mut response = output.stdout;
+    let status = u16::from_le_bytes(response.get(..2).ok_or(Error::Network)?.try_into().unwrap());
+    match status {
+        0 => Err(Error::Network),
+        200 => {
+            response.drain(..2);
+            String::from_utf8(response).map_err(|_| Error::Network)
+        }
+        429 => {
+            let retry = response.get(2..10).and_then(|data| data.try_into().ok())
+                .map(u64::from_le_bytes).map(Duration::from_secs);
+            Err(Error::RateLimited(retry))
+        }
+        other => Err(Error::Status(other)),
+    }
+}
+
+fn worker_request() -> Result<String, Error> {
+    let mut request = Vec::new();
+    io::stdin().take(MAX_REQUEST + 1).read_to_end(&mut request).map_err(|_| Error::Network)?;
+    if request.len() > MAX_REQUEST as usize { return Err(Error::Network); }
+    let data: serde_json::Value = serde_json::from_slice(&request).map_err(|_| Error::Network)?;
+    let host = data["host"].as_str().ok_or(Error::Network)?;
+    let path = data["path"].as_str().ok_or(Error::Network)?;
+    if !matches!((host, path), ("api.anthropic.com", "/api/oauth/usage") | ("chatgpt.com", "/backend-api/wham/usage"))
+        && !crate::providers::accounts::serves(host, path) {
+        return Err(Error::Network);
+    }
+    let headers: Option<Vec<_>> = data["headers"].as_array().ok_or(Error::Network)?.iter().map(|header| {
+        let name = header[0].as_str()?;
+        let value = header[1].as_str()?;
+        if matches!(name, "Authorization" | "anthropic-beta" | "ChatGPT-Account-Id" | "Accept" | "xi-api-key")
+            && value.is_ascii() && !value.chars().any(char::is_control) {
+            Some((name, value))
+        } else {
+            None
+        }
+    }).collect();
+    direct_get(host, path, &headers.ok_or(Error::Network)?)
+}
+
+pub fn run_worker() {
+    let mut output = io::stdout().lock();
+    let _ = match worker_request() {
+        Ok(body) => output.write_all(&200_u16.to_le_bytes()).and_then(|_| output.write_all(body.as_bytes())),
+        Err(Error::Status(status)) => output.write_all(&status.to_le_bytes()),
+        Err(Error::RateLimited(delay)) => output.write_all(&429_u16.to_le_bytes()).and_then(|_| {
+            if let Some(delay) = delay { return output.write_all(&delay.as_secs().to_le_bytes()); }
+            Ok(())
+        }),
+        Err(Error::Network) => output.write_all(&0_u16.to_le_bytes()),
+    };
+    let _ = output.flush();
+}
+
+fn direct_get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String, Error> {
     unsafe {
         let session = check(WinHttpOpen(
             wide("halo/0.1").as_ptr(),
@@ -92,6 +159,7 @@ pub fn get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String, E
                 break;
             }
             let start = body.len();
+            if avail as usize > MAX_BODY - start { return Err(Error::Network); }
             body.resize(start + avail as usize, 0u8);
             let mut read: u32 = 0;
             ok(WinHttpReadData(req.0, body[start..].as_mut_ptr() as *mut c_void, avail, &mut read))?;
