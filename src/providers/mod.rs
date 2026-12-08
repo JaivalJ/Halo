@@ -1,0 +1,130 @@
+//! Each AI service is one `Provider`. To add a new one (Gemini, Copilot, ...):
+//! create a file in this folder that implements `Provider`, then add it to `all()`.
+
+pub mod claude;
+pub mod cached;
+pub mod catalog;
+pub mod codex;
+pub mod gemini;
+pub mod muse;
+
+use crate::http;
+use serde_json::Value;
+use std::path::PathBuf;
+
+pub struct Limit {
+    /// Short label shown in the widget, e.g. "5h", "7d".
+    pub label: String,
+    pub reading: Reading,
+    /// Unix seconds when this window resets.
+    pub resets_at: Option<i64>,
+}
+
+pub enum Reading {
+    PercentUsed(f64),
+    CountLeft(u64),
+}
+
+impl Limit {
+    pub fn percent(label: impl Into<String>, used_percent: f64, resets_at: Option<i64>) -> Self {
+        Self { label: label.into(), reading: Reading::PercentUsed(used_percent), resets_at }
+    }
+}
+
+pub struct Usage {
+    pub plan: Option<String>,
+    pub limits: Vec<Limit>,
+}
+
+/// Glyph drawn inside the provider's ring.
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Claude,
+    Codex,
+    /// An embedded PNG, drawn clipped to a circle on a light disc.
+    Image(&'static [u8]),
+    /// Fallback for new providers: a single character.
+    Letter(char),
+}
+
+pub trait Provider {
+    fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
+    /// Brand color, 0xAARRGGBB.
+    fn color(&self) -> u32;
+    fn icon(&self) -> Icon;
+    /// What clicking the icon opens: an installed app's ID (from `Get-StartApps`),
+    /// and a website used if the app isn't installed.
+    fn open(&self) -> OpenTarget {
+        OpenTarget { app_id: None, url: None }
+    }
+    fn fetch(&self) -> Result<Usage, String>;
+}
+
+#[derive(Clone, Copy)]
+pub struct OpenTarget {
+    pub app_id: Option<&'static str>,
+    pub url: Option<&'static str>,
+}
+
+/// Providers shown in the widget, top to bottom.
+pub fn all() -> Vec<Box<dyn Provider>> {
+    let mut providers: Vec<Box<dyn Provider>> = vec![
+        Box::new(claude::Claude),
+        Box::new(codex::Codex),
+        Box::new(muse::Muse),
+        Box::new(gemini::Gemini),
+    ];
+    providers.extend(catalog::SERVICES.iter().map(|entry| Box::new(catalog::CatalogProvider(entry)) as Box<dyn Provider>));
+    providers
+}
+
+pub fn usage_from(provider: &dyn Provider, source: crate::preferences::Source) -> Result<Usage, String> {
+    use crate::preferences::Source;
+    match source {
+        Source::Automatic if matches!(provider.id(), "claude" | "codex") => provider.fetch().or_else(|local| {
+            cached::web(provider.id()).map_err(|_| local)
+        }),
+        Source::Local => provider.fetch(),
+        Source::Browser if matches!(provider.id(), "muse" | "gemini") => provider.fetch(),
+        Source::Browser => cached::web(provider.id()),
+        Source::File => cached::file(provider.id()),
+        Source::Shortcut => Ok(Usage { plan: None, limits: vec![] }),
+        Source::Automatic if has_automatic_usage(provider.id()) => provider.fetch(),
+        Source::Automatic => Ok(Usage { plan: None, limits: vec![] }),
+    }
+}
+
+pub fn has_automatic_usage(id: &str) -> bool {
+    matches!(id, "claude" | "codex" | "muse" | "gemini" | "cursor" | "perplexity" | "grok" | "le-chat")
+}
+
+pub fn browser_data_file(file_name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+        .join("Halo")
+        .join(file_name)
+}
+
+/// Config dir from an override env var, else %USERPROFILE%\<default_sub>.
+pub fn config_dir(env_var: &str, default_sub: &str) -> PathBuf {
+    if let Some(p) = std::env::var_os(env_var) {
+        return PathBuf::from(p);
+    }
+    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(default_sub)
+}
+
+pub fn read_json(path: PathBuf, app: &str) -> Result<Value, String> {
+    let raw = std::fs::read_to_string(&path).map_err(|_| format!("Not signed in to {app}"))?;
+    serde_json::from_str(&raw).map_err(|_| format!("Can't read {app} login"))
+}
+
+/// HTTPS GET returning parsed JSON, with errors turned into short widget messages.
+pub fn get_json(host: &str, path: &str, headers: &[(&str, &str)], app: &str) -> Result<Value, String> {
+    let body = http::get(host, path, headers).map_err(|e| match e {
+        http::Error::Status(401 | 403) => format!("Login expired: open {app}"),
+        http::Error::Status(429) => "Rate limited, retrying later".into(),
+        http::Error::Status(code) => format!("Error {code}"),
+        http::Error::Network => "Offline".into(),
+    })?;
+    serde_json::from_str(&body).map_err(|_| "Bad response".into())
+}

@@ -1,0 +1,206 @@
+use crate::providers;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Layout { #[default] Vertical, Horizontal, Compact }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Detail { #[default] All, Hovered }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Summary { #[default] Weekly, Tightest }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Click { #[default] Automatic, Browser, Desktop, Cli, None }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Source { #[default] Automatic, Local, Browser, File, Shortcut }
+
+macro_rules! settings_values {
+    ($type:ident, $($item:ident = $key:literal),+ $(,)?) => {
+        impl $type {
+            pub const fn key(self) -> &'static str {
+                match self { $(Self::$item => $key),+ }
+            }
+
+            fn read(v: Option<&str>) -> Self {
+                match v { $(Some($key) => Self::$item,)+ _ => Self::default() }
+            }
+        }
+    };
+}
+settings_values!(Layout, Vertical = "vertical", Horizontal = "horizontal", Compact = "compact");
+settings_values!(Detail, All = "all", Hovered = "hovered");
+settings_values!(Summary, Weekly = "weekly", Tightest = "tightest");
+settings_values!(Click, Automatic = "automatic", Browser = "browser", Desktop = "desktop", Cli = "cli", None = "none");
+settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", File = "file", Shortcut = "shortcut");
+
+#[derive(Clone, Default)]
+pub struct ProviderSettings {
+    pub click: Click,
+    pub source: Source,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct CustomProvider {
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Clone)]
+pub struct Preferences {
+    pub visible: Vec<String>,
+    pub layout: Layout,
+    pub detail: Detail,
+    pub summary: Summary,
+    pub providers: BTreeMap<String, ProviderSettings>,
+    pub custom: BTreeMap<String, CustomProvider>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            visible: ["claude", "codex", "muse", "gemini"].map(str::to_string).to_vec(),
+            layout: Layout::Vertical,
+            detail: Detail::All,
+            summary: Summary::Weekly,
+            providers: BTreeMap::new(),
+            custom: BTreeMap::new(),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn load() -> Self {
+        let path = providers::browser_data_file("preferences.json");
+        let value = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+        let custom = std::fs::read_to_string(providers::browser_data_file("providers.json")).ok()
+            .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+        Self::parse(value, custom)
+    }
+
+    fn parse(value: Value, custom: Value) -> Self {
+        let mut result = Self::default();
+        result.layout = Layout::read(value["layout"].as_str());
+        result.detail = Detail::read(value["detail"].as_str());
+        result.summary = Summary::read(value["summary"].as_str());
+        let known: Vec<_> = providers::all().iter().map(|entry| entry.id()).collect();
+        if let Some(definitions) = custom.as_object() {
+            for (id, entry) in definitions {
+                if id.is_empty() || id.len() > 30 || known.contains(&id.as_str()) ||
+                    !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') { continue; }
+                let Some(name) = entry["name"].as_str().map(str::trim).filter(|n| {
+                    !n.is_empty() && n.chars().count() <= 38 && !n.chars().any(char::is_control)
+                }) else { continue };
+                let Some(url) = entry["url"].as_str().filter(|url| {
+                    let address = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"));
+                    address.is_some_and(|value| !value.is_empty() && !value.starts_with('/'))
+                        && !url.chars().any(|c| c.is_whitespace() || c == '\\' || c == '"')
+                }) else { continue };
+                result.custom.insert(id.clone(), CustomProvider { name: name.to_string(), url: url.to_string() });
+            }
+        }
+        if let Some(list) = value["visible"].as_array() {
+            result.visible.clear();
+            for id in list.iter().filter_map(Value::as_str) {
+                if (known.contains(&id) || result.custom.contains_key(id)) && !result.enabled(id) {
+                    result.visible.push(id.to_string());
+                }
+            }
+        }
+        if let Some(entries) = value["providers"].as_object() {
+            for (id, entry) in entries {
+                if !known.contains(&id.as_str()) && !result.custom.contains_key(id) { continue; }
+                let source = Source::read(entry["source"].as_str());
+                let click = Click::read(entry["click"].as_str());
+                result.providers.insert(id.clone(), ProviderSettings {
+                    click,
+                    source: if sources(id).contains(&source) { source } else { Source::Automatic },
+                });
+            }
+        }
+        result
+    }
+
+    pub fn provider(&self, id: &str) -> ProviderSettings {
+        self.providers.get(id).cloned().unwrap_or_default()
+    }
+
+    pub fn enabled(&self, id: &str) -> bool {
+        self.visible.iter().any(|item| item == id)
+    }
+
+    pub fn toggle(&mut self, id: &str) {
+        if self.enabled(id) {
+            self.visible.retain(|item| item != id);
+        } else {
+            self.visible.push(id.to_string());
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let providers: serde_json::Map<_, _> = self.providers.iter().map(|(id, p)| {
+            (id.clone(), json!({ "click": p.click.key(), "source": p.source.key() }))
+        }).collect();
+        let value = json!({
+            "visible": self.visible,
+            "layout": self.layout.key(),
+            "detail": self.detail.key(),
+            "summary": self.summary.key(),
+            "providers": providers,
+        });
+        let path = providers::browser_data_file("preferences.json");
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let temporary = path.with_extension("tmp");
+        std::fs::write(&temporary, serde_json::to_vec_pretty(&value)?)?;
+        std::fs::rename(&temporary, &path)
+    }
+}
+
+pub fn sources(id: &str) -> &'static [Source] {
+    use Source::*;
+    match id {
+        "claude" | "codex" => &[Automatic, Local, Browser, File, Shortcut],
+        "muse" | "gemini" | "cursor" | "perplexity" | "grok" | "le-chat" => &[Automatic, Browser, File, Shortcut],
+        _ => &[Automatic, File, Shortcut],
+    }
+}
+
+pub fn allows_browser(id: &str, prefs: &Preferences) -> bool {
+    prefs.enabled(id) && sources(id).contains(&Source::Browser)
+        && matches!(prefs.provider(id).source, Source::Automatic | Source::Browser)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_existing_defaults_and_accepts_explicit_empty_selection() {
+        let defaults = Preferences::parse(Value::Null, Value::Null);
+        assert_eq!(defaults.visible, ["claude", "codex", "muse", "gemini"]);
+        let empty = Preferences::parse(json!({"visible": []}), Value::Null);
+        assert!(empty.visible.is_empty());
+        assert!(!allows_browser("gemini", &empty));
+    }
+
+    #[test]
+    fn validates_custom_urls_and_provider_sources() {
+        let custom = json!({
+            "local": {"name": "Local Chat", "url": "http://127.0.0.1:8080/"},
+            "invalid": {"name": "Unsafe", "url": "file:///C:/Windows/System32/cmd.exe"},
+            "cursor": {"name": "Collision", "url": "https://example.org/"}
+        });
+        let settings = json!({
+            "visible":["local", "cursor", "cursor", "invalid"],
+            "layout": "horizontal",
+            "providers": {"cursor":{"source":"browser","click":"cli"}, "local":{"source":"browser"}}
+        });
+        let prefs = Preferences::parse(settings, custom);
+        assert_eq!(prefs.visible, ["local", "cursor"]);
+        assert_eq!(prefs.layout, Layout::Horizontal);
+        assert_eq!(prefs.provider("cursor").click, Click::Cli);
+        assert_eq!(prefs.provider("local").source, Source::Automatic);
+        assert!(allows_browser("cursor", &prefs));
+        assert!(!allows_browser("local", &prefs));
+    }
+}

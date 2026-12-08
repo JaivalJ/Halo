@@ -1,0 +1,6 @@
+/target
+/dist
+*.exe
+/assets/atlas.webp
+/assets/atlas-icon.png
+/tools/make-atlas-icon.ps1

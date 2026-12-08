@@ -1,0 +1,126 @@
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.resolve(__dirname, "..");
+const script = fs.readFileSync(path.join(root, "extension/web-usage.js"), "utf8");
+const reset = "2026-12-13T02:22:27Z";
+const resetSeconds = Date.parse(reset) / 1000;
+
+async function read(host, responses, enabled = true) {
+  const calls = [];
+  const messages = [];
+  vm.runInNewContext(script, {
+    AbortSignal, URL, location: new URL("https://" + host + "/"),
+    window: { addEventListener() {} },
+    document: { visibilityState: "visible", addEventListener() {} },
+    setInterval() {},
+    fetch: async (url, options) => {
+      assert.equal(url.hostname, host);
+      assert.equal(options.redirect, "error");
+      calls.push([url.pathname, options]);
+      const data = responses[url.pathname];
+      return { ok: data !== undefined, json: async () => data };
+    },
+    chrome: { runtime: { sendMessage: async message => {
+      if (message.type === "usage-enabled") return { ok: enabled };
+      messages.push(JSON.parse(JSON.stringify(message)));
+      return { ok: true };
+    } } },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  return { calls, messages };
+}
+
+async function main() {
+  const noAccess = await read("cursor.com", {}, false);
+  assert.deepEqual(noAccess.calls, []);
+  const cursor = await read("cursor.com", {
+    "/api/dashboard/get-current-period-usage": {
+      billingCycleEnd: reset, planUsage: { totalPercentUsed: 12, autoPercentUsed: 7, apiPercentUsed: 0 },
+    },
+  });
+  assert.equal(cursor.calls[0][1].method, "POST");
+  assert.deepEqual(cursor.messages[0].limits, [
+    { label: "Included usage", used_percent: 12, resets_at: resetSeconds },
+    { label: "Cursor models", used_percent: 7, resets_at: resetSeconds },
+    { label: "Other models", used_percent: 0, resets_at: resetSeconds },
+  ]);
+  const older = await read("www.cursor.com", {
+    "/api/usage-summary": { membershipType: "pro", individualUsage: { plan: { totalPercentUsed: 22 } } },
+  });
+  assert.equal(older.calls.length, 2);
+  assert.equal(older.messages[0].plan, "pro");
+  const perplexity = await read("www.perplexity.ai", {
+    "/rest/rate-limit/all": {
+      remaining_pro: 23, remaining_research: 0, remaining_labs: -1,
+      free_queries: { remaining_detail: { remaining: 5 } },
+    },
+  });
+  assert.deepEqual(perplexity.messages[0].limits, [
+    { label: "Pro search", remaining: 23 },
+    { label: "Deep Research", remaining: 0 },
+    { label: "Free queries", remaining: 5 },
+  ]);
+  const id = "00000000-0000-0000-0000-000000000000";
+  const claude = await read("claude.ai", {
+    "/api/organizations": [{ uuid: id }],
+    ["/api/organizations/" + id + "/usage"]: { five_hour: { utilization: 25, resets_at: reset } },
+  });
+  assert.deepEqual(claude.messages[0].limits, [{ label: "Session", used_percent: 25, resets_at: resetSeconds }]);
+  const codex = await read("chatgpt.com", {
+    "/api/auth/session": { accessToken: "fixture-only", account: { id } },
+    "/backend-api/wham/usage": { rate_limit: { primary_window: {
+      used_percent: 50, limit_window_seconds: 604800, reset_at: resetSeconds,
+    } } },
+  });
+  assert.deepEqual(codex.messages[0].limits, [{ label: "Weekly", used_percent: 50, resets_at: resetSeconds }]);
+  assert.equal(codex.calls[1][1].headers.authorization, "Bearer fixture-only");
+  assert.equal(JSON.stringify(codex.messages).includes("fixture-only"), false);
+  const grok = await read("grok.com", {
+    "/rest/usage/free-usage-gates": { chat: { allowance: 5, remaining: 2 }, build: { allowance: 0, remaining: 0 } },
+  });
+  assert.deepEqual(grok.messages[0].limits, [{ label: "Chat", remaining: 2 }]);
+  const mistral = await read("chat.mistral.ai", {
+    "/api/trpc/user.limits": { json: [2, 0, [[{ message_send: { remainingPoints: 5, points: 5 } }]]] },
+  });
+  assert.deepEqual(mistral.messages[0].limits, [{ label: "Messages", remaining: 5 }]);
+
+  const temp = fs.realpathSync(os.tmpdir());
+  const appdata = fs.mkdtempSync(path.join(temp, "halo-browsers-"));
+  assert.equal(path.dirname(fs.realpathSync(appdata)), temp);
+  try {
+    const haloDir = path.join(appdata, "Halo");
+    fs.mkdirSync(haloDir);
+    fs.writeFileSync(path.join(haloDir, "preferences.json"), '{"visible":["perplexity"]}');
+    const exe = process.argv[2] ?? path.join(root, "target", "release", "halo.exe");
+    function send(payload) {
+      const body = Buffer.from(JSON.stringify(payload));
+      const header = Buffer.alloc(4);
+      header.writeUInt32LE(body.length);
+      const result = spawnSync(exe, ["chrome-extension://iniinbobdkokjobaopkenhoedkmcbicb/"], {
+        input: Buffer.concat([header, body]),
+        env: { ...process.env, APPDATA: appdata },
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr.toString());
+      assert.equal(result.stdout.readUInt32LE(), result.stdout.length - 4);
+      return JSON.parse(result.stdout.subarray(4)).ok;
+    }
+    assert.equal(send({ action: "usage-enabled", provider: "perplexity" }), true);
+    assert.equal(send({ action: "usage-enabled", provider: "cursor" }), false);
+    assert.equal(send({ ...cursor.messages[0], action: "web-usage", provider: "cursor" }), false);
+    assert.equal(send({ ...perplexity.messages[0], action: "web-usage", provider: "perplexity" }), true);
+    const cached = JSON.parse(fs.readFileSync(path.join(haloDir, "web-perplexity.json"), "utf8"));
+    assert.equal(cached.limits[0].remaining, 23);
+    assert.equal(cached.limits[1].remaining, 0);
+  } finally {
+    fs.rmSync(appdata, { force: true, recursive: true });
+  }
+  console.log("Six browser adapters, quota validation, and provider opt-in passed.");
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

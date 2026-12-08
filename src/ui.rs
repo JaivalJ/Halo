@@ -1,0 +1,301 @@
+//! What the pill and the hover card look like. All sizes in 96-dpi units.
+
+use crate::gfx::{Align, Canvas};
+use crate::preferences::{Layout, Summary};
+use crate::providers::{Icon, Limit, Reading};
+use crate::timefmt;
+use crate::Status;
+
+// Colors are 0xAARRGGBB.
+const BG: u32 = 0xFF0B_0B0D;
+const BORDER: u32 = 0xFF26_262B;
+const TRACK: u32 = 0xFF2A_2A30;
+const ICON_BG: u32 = 0xFF1C_1C21;
+const AVATAR_BG: u32 = 0xFFC8_D6E8; // light disc so dark avatars stand out on the black pill
+const TEXT: u32 = 0xFFED_EDED;
+const DIM: u32 = 0xFF8A_8A93;
+const WARN: u32 = 0xFFFF_B020;
+const LOW: u32 = 0xFFFF_5A52;
+/// "Finished, not yet seen" badge.
+const DONE: u32 = 0xFF34_D399;
+const DONE_TEXT: u32 = 0xFF06_2A1E;
+/// Finished items listed per service in the card before "+N more".
+const MAX_DONE: usize = 3;
+
+fn ago(secs: i64) -> String {
+    match secs {
+        s if s < 60 => "just now".into(),
+        s if s < 3600 => format!("{}m ago", s / 60),
+        s => format!("{}h ago", s / 3600),
+    }
+}
+
+/// Lines the card spends on a service's finished items.
+fn done_lines(p: &Status) -> usize {
+    match p.done.len() {
+        n if n > MAX_DONE => MAX_DONE + 1,
+        n => n,
+    }
+}
+
+/// Percent left, treating a window whose reset time has passed as full.
+fn left(l: &Limit, now: i64) -> Option<f64> {
+    let Reading::PercentUsed(used) = l.reading else { return None };
+    Some(if l.resets_at.is_some_and(|t| t <= now) { 100.0 } else { (100.0 - used).clamp(0.0, 100.0) })
+}
+
+/// Brand color, or red when nearly out.
+fn tone(brand: u32, left: f64) -> u32 {
+    if left <= 15.0 { LOW } else { brand }
+}
+
+fn draw_icon(c: &Canvas, icon: Icon, color: u32, cx: f32, cy: f32, s: f32) {
+    match icon {
+        Icon::Claude => {
+            // Starburst.
+            for k in 0..10 {
+                let a = (k as f32 * 36.0 - 90.0).to_radians();
+                let (r0, r1) = (1.6 * s, if k % 2 == 0 { 7.0 } else { 5.4 } * s);
+                c.line(cx + a.cos() * r0, cy + a.sin() * r0, cx + a.cos() * r1, cy + a.sin() * r1, 1.7 * s, color);
+            }
+        }
+        Icon::Codex => {
+            // Terminal prompt ">_".
+            let w = 1.8 * s;
+            c.line(cx - 5.0 * s, cy - 4.0 * s, cx - 1.0 * s, cy, w, color);
+            c.line(cx - 1.0 * s, cy, cx - 5.0 * s, cy + 4.0 * s, w, color);
+            c.line(cx + 1.0 * s, cy + 4.0 * s, cx + 5.5 * s, cy + 4.0 * s, w, color);
+        }
+        Icon::Image(png) => c.image_circle(png, cx, cy, 10.0 * s, AVATAR_BG),
+        Icon::Letter(ch) => {
+            let r = 9.0 * s;
+            c.text(&ch.to_string(), cx - r, cy - r, r * 2.0, r * 2.0, 11.0 * s, true, color, Align::Center);
+        }
+    }
+}
+
+// ---- pill (always visible) ---------------------------------------------------
+
+const PILL_W: f32 = 80.0;
+const PILL_PAD: f32 = 12.0;
+const PILL_ROW: f32 = 36.0;
+const RING_X: f32 = 25.0;
+const RING_R: f32 = 13.0;
+
+#[derive(Clone, Copy)]
+pub struct Grid {
+    cols: usize,
+    rows: usize,
+    cell_width: f32,
+    vertical: bool,
+    compact: bool,
+}
+
+impl Grid {
+    pub fn new(layout: Layout, count: usize, width: f32, height: f32) -> Self {
+        let slots = count.max(1);
+        let vertical = layout == Layout::Vertical;
+        let compact = count > 0 && layout == Layout::Compact;
+        let cell_width = if compact { 48.0 } else { PILL_W };
+        let max_cols = ((width - 2.0 * PILL_PAD) / cell_width).max(1.0) as usize;
+        let max_rows = ((height - 2.0 * PILL_PAD) / PILL_ROW).max(1.0) as usize;
+        let (cols, rows) = if vertical {
+            let rows = slots.min(max_rows);
+            (slots.div_ceil(rows), rows)
+        } else {
+            let cols = slots.min(max_cols);
+            (cols, slots.div_ceil(cols))
+        };
+        Self { cols, rows, cell_width, vertical, compact }
+    }
+
+    pub fn size(self) -> (f32, f32) {
+        (self.cols as f32 * self.cell_width, PILL_PAD * 2.0 + self.rows as f32 * PILL_ROW)
+    }
+
+    fn cell(self, i: usize) -> (f32, f32) {
+        let (col, row) = if self.vertical { (i / self.rows, i % self.rows) } else { (i % self.cols, i / self.cols) };
+        (col as f32 * self.cell_width, PILL_PAD + row as f32 * PILL_ROW + PILL_ROW / 2.0)
+    }
+
+    pub fn index(self, x: f32, y: f32, count: usize) -> Option<usize> {
+        let col = (x / self.cell_width).floor();
+        let row = ((y - PILL_PAD) / PILL_ROW).floor();
+        if col < 0.0 || row < 0.0 || col >= self.cols as f32 || row >= self.rows as f32 {
+            return None;
+        }
+        let (col, row) = (col as usize, row as usize);
+        let index = if self.vertical { col * self.rows + row } else { row * self.cols + col };
+        (index < count).then_some(index)
+    }
+}
+
+fn compact_count(count: u64) -> String {
+    if count < 1000 { count.to_string() } else { format!("{}k", count / 1000) }
+}
+
+pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary, now: i64) {
+    let (w, h) = grid.size();
+    let radius = (w.min(h) - 1.0) / 2.0;
+    c.round_rect(0.5, 0.5, w - 1.0, h - 1.0, radius.min(28.0), BG, BORDER);
+    if st.is_empty() {
+        c.text("Add AIs", 0.0, 0.0, w, h, 12.0, true, TEXT, Align::Center);
+        return;
+    }
+
+    for (i, p) in st.iter().enumerate() {
+        let (x, cy) = grid.cell(i);
+        let ring_x = x + RING_X;
+        let weekly = || p.limits.iter().find(|l| l.label == "Weekly").and_then(|l| left(l, now));
+        let tightest = || p.limits.iter().filter_map(|l| left(l, now)).reduce(f64::min);
+        let percent = if summary == Summary::Weekly { weekly().or_else(tightest) } else { tightest() };
+        let count = p.limits.iter().find_map(|limit| match limit.reading {
+            Reading::CountLeft(value) => Some(value),
+            _ => None,
+        });
+        let color = percent.map_or(if count == Some(0) { LOW } else { DIM }, |v| tone(p.color, v));
+
+        c.ring(ring_x, cy, RING_R, 2.5, TRACK, color, percent.unwrap_or(0.0) / 100.0);
+        draw_icon(c, p.icon, p.color, ring_x, cy, 1.0);
+        if !grid.compact {
+            let label = percent.map(|v| format!("{v:.0}%")).or_else(|| count.map(compact_count))
+                .unwrap_or_else(|| if p.open_only { "↗".into() } else { "–".into() });
+            c.text(&label, ring_x + RING_R + 5.0, cy - 10.0, 36.0, 20.0, 12.5, true, color, Align::Left);
+        }
+
+        // Something finished here and you haven't looked yet: a green dot on the ring,
+        // with a count once there's more than one.
+        let n = p.done.len();
+        if n > 0 {
+            let (bx, by) = (ring_x + 10.0, cy - 10.0);
+            let r = if n > 1 { 7.0 } else { 4.5 };
+            c.circle(bx, by, r + 1.5, BG);
+            c.circle(bx, by, r, DONE);
+            if n > 1 {
+                let t = if n > 9 { "9+".to_string() } else { n.to_string() };
+                c.text(&t, bx - r, by - r, r * 2.0, r * 2.0, 9.0, true, DONE_TEXT, Align::Center);
+            }
+        }
+    }
+}
+
+// ---- hover card -------------------------------------------------------------
+
+pub const CARD_W: f32 = 244.0;
+const CP: f32 = 14.0; // padding
+const HEAD: f32 = 26.0;
+const LROW: f32 = 18.0;
+const BAR: f32 = 14.0;
+const MSG: f32 = 16.0;
+const SEP: f32 = 14.0;
+const FOOT: f32 = 16.0;
+
+pub fn card_height(st: &[&Status]) -> f32 {
+    let mut h = CP;
+    for (i, p) in st.iter().enumerate() {
+        if i > 0 {
+            h += SEP;
+        }
+        h += HEAD + (LROW + BAR) * p.limits.len() as f32;
+        if p.error.is_some() || p.limits.is_empty() {
+            h += MSG;
+        }
+        h += LROW * done_lines(p) as f32;
+    }
+    h + 4.0 + FOOT + CP
+}
+
+pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
+    let h = card_height(st);
+    c.round_rect(0.5, 0.5, CARD_W - 1.0, h - 1.0, 14.0, BG, BORDER);
+    let inner = CARD_W - CP * 2.0;
+    let mut y = CP;
+
+    for (i, p) in st.iter().enumerate() {
+        if i > 0 {
+            c.line(CP, y + SEP / 2.0, CARD_W - CP, y + SEP / 2.0, 1.0, BORDER);
+            y += SEP;
+        }
+
+        // Header: icon, name, plan.
+        let cy = y + HEAD / 2.0 - 2.0;
+        c.circle(CP + 10.0, cy, 11.0, ICON_BG);
+        draw_icon(c, p.icon, p.color, CP + 10.0, cy, 0.85);
+        c.text(&p.name, CP + 28.0, cy - 10.0, 120.0, 20.0, 13.5, true, TEXT, Align::Left);
+        if let Some(plan) = &p.plan {
+            c.text(&plan.to_uppercase(), CARD_W - CP - 80.0, cy - 10.0, 80.0, 20.0, 10.5, true, DIM, Align::Right);
+        }
+        y += HEAD;
+
+        // One line + bar per limit.
+        for l in &p.limits {
+            let remaining = left(l, now);
+            let color = remaining.map_or(p.color, |lf| tone(p.color, lf));
+            let label = match l.resets_at {
+                Some(t) if t > now => format!("{}  ·  resets in {}", l.label, timefmt::countdown(t - now)),
+                Some(_) => format!("{}  ·  just reset", l.label),
+                None => l.label.clone(),
+            };
+            let (value, width) = match l.reading {
+                Reading::PercentUsed(_) => (format!("{:.0}%", remaining.unwrap_or_default()), 48.0),
+                Reading::CountLeft(count) => (format!("{count} left"), 86.0),
+            };
+            c.text(&label, CP, y, inner - width, LROW, 11.5, false, DIM, Align::Left);
+            c.text(&value, CARD_W - CP - width, y, width, LROW, 12.5, true, color, Align::Right);
+            if let Some(lf) = remaining {
+                c.bar(CP, y + LROW + 2.0, inner, 4.0, lf / 100.0, TRACK, color);
+            }
+            y += LROW + BAR;
+        }
+
+        if let Some(err) = &p.error {
+            c.text(err, CP, y, inner, MSG, 11.0, false, WARN, Align::Left);
+            y += MSG;
+        } else if p.limits.is_empty() {
+            c.text(if p.open_only { "Shortcut" } else { "Loading…" }, CP, y, inner, MSG, 11.0, false, DIM, Align::Left);
+            y += MSG;
+        }
+
+        // Finished and not yet seen, newest first.
+        let mut done: Vec<_> = p.done.iter().collect();
+        done.sort_by_key(|i| std::cmp::Reverse(i.at));
+        for i in done.iter().take(MAX_DONE) {
+            c.circle(CP + 3.0, y + LROW / 2.0, 3.0, DONE);
+            let kind = if i.cli { "Done" } else { "Reply" };
+            c.text(&format!("{kind}: {}", i.label), CP + 11.0, y, inner - 11.0 - 56.0, LROW, 11.5, false, TEXT, Align::Left);
+            c.text(&ago(now - i.at), CARD_W - CP - 56.0, y, 56.0, LROW, 10.5, false, DIM, Align::Right);
+            y += LROW;
+        }
+        if done.len() > MAX_DONE {
+            c.text(&format!("+{} more", done.len() - MAX_DONE), CP + 11.0, y, inner - 11.0, LROW, 10.5, false, DIM, Align::Left);
+            y += LROW;
+        }
+    }
+
+    let updated = match st.iter().filter_map(|p| p.updated_at).max() {
+        Some(t) if now - t < 60 => "Updated just now".to_string(),
+        Some(t) => format!("Updated {} ago", timefmt::countdown(now - t)),
+        None => "Not updated yet".to_string(),
+    };
+    c.text(&updated, CP, y + 4.0, inner, FOOT, 10.5, false, DIM, Align::Left);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapped_cells_keep_draw_and_click_positions_aligned() {
+        for layout in [Layout::Vertical, Layout::Horizontal, Layout::Compact] {
+            let grid = Grid::new(layout, 11, 320.0, 200.0);
+            let (width, height) = grid.size();
+            assert!(width <= 320.0 && height <= 200.0);
+            for index in 0..11 {
+                let (x, y) = grid.cell(index);
+                assert_eq!(grid.index(x + 24.0, y, 11), Some(index));
+            }
+            assert_eq!(grid.index(-1.0, 42.0, 11), None);
+            assert_eq!(grid.index(24.0, 0.0, 11), None);
+        }
+    }
+}

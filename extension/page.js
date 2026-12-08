@@ -1,0 +1,173 @@
+// Runs inside the muse.ai page. Every 5 minutes it asks Muse's own data layer to refresh
+// your plan usage (the numbers in Settings > General > Usage) and passes just those numbers on.
+//
+// Muse only loads usage when Settings is opened, so the first time per page load we
+// remember how Muse fetches it. If you haven't opened Settings yourself, we open and close it
+// once with Muse's own Ctrl+, shortcut, but only while the Muse window is in the background,
+// so it never flashes in front of you.
+(() => {
+  const EVERY_MS = 5 * 60 * 1000;
+  let client = null;
+  let fetcher = null; // { fn, key }: Muse's own query for usage
+  let primed = false;
+
+  const isUsageQuery = (q) => q.queryKey.includes("subscription") && q.queryKey.includes("agreement");
+
+  // Find Muse's data cache (TanStack Query client) by walking the React tree once.
+  function findClient() {
+    if (client) return client;
+    for (const el of [document.getElementById("__next"), document.body, ...document.body.children].filter(Boolean)) {
+      const k = Object.keys(el).find((k) => k.startsWith("__reactContainer$") || k.startsWith("__reactFiber$"));
+      if (!k) continue;
+      let start = el[k];
+      if (start && start.stateNode && start.stateNode.current) start = start.stateNode.current;
+      const stack = [start];
+      for (let n = 0; stack.length && n < 200000; n++) {
+        const f = stack.pop();
+        if (!f) continue;
+        const p = f.memoizedProps;
+        if (p && p.client && typeof p.client.getQueryCache === "function") return (client = p.client);
+        if (f.sibling) stack.push(f.sibling);
+        if (f.child) stack.push(f.child);
+      }
+    }
+    return null;
+  }
+
+  function remember(q) {
+    if (!fetcher && q && isUsageQuery(q) && q.options && q.options.queryFn) {
+      fetcher = { fn: q.options.queryFn, key: q.queryKey };
+    }
+  }
+
+  function send(d) {
+    if (!d || !d.usage) return;
+    const total = Number(d.topupTotal);
+    const balance = Number(d.topupBalance);
+    const left = /\(([^)]*?)\s+left\)/.exec(d.topupRowValueLabel || "");
+    window.postMessage(
+      {
+        __halo: "muse",
+        usage: {
+          plan: d.tier && d.tier.name ? String(d.tier.name).replace(/^Muse\s+/, "") : null,
+          weekly_used_percent: d.usage.percentUsed,
+          weekly_resets_at: d.usage.resetsAt,
+          extra_used_percent: total > 0 ? Math.round((1 - balance / total) * 1000) / 10 : null,
+          extra_left: left ? left[1] : null,
+        },
+      },
+      location.origin
+    );
+  }
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const pressKey = (key, opts = {}) => {
+    const ev = { key, code: key === "," ? "Comma" : key, bubbles: true, cancelable: true, ...opts };
+    document.dispatchEvent(new KeyboardEvent("keydown", ev));
+    window.dispatchEvent(new KeyboardEvent("keydown", ev));
+  };
+
+  async function primeViaSettings(c) {
+    if (primed || document.visibilityState !== "hidden") return;
+    primed = true;
+    pressKey(",", { ctrlKey: true });
+    for (let i = 0; i < 50 && !fetcher; i++) {
+      c.getQueryCache().getAll().forEach(remember);
+      await sleep(100);
+    }
+    for (let i = 0; i < 5 && document.querySelector('[role="dialog"]'); i++) {
+      pressKey("Escape");
+      await sleep(300);
+    }
+  }
+
+  async function tick() {
+    const c = findClient();
+    if (!c) return;
+    c.getQueryCache().getAll().forEach(remember);
+    if (!fetcher) await primeViaSettings(c);
+    if (!fetcher) return;
+    try {
+      send(await c.fetchQuery({ queryKey: fetcher.key, queryFn: fetcher.fn, staleTime: 0 }));
+    } catch (e) {
+      /* Muse offline or signed out; try again next tick */
+    }
+  }
+
+  // Wait for Muse to finish loading, then watch its cache so opening Settings yourself is picked up right away.
+  const boot = setInterval(() => {
+    const c = findClient();
+    if (!c) return;
+    clearInterval(boot);
+    c.getQueryCache().subscribe((ev) => {
+      if (ev && ev.query && !fetcher) {
+        remember(ev.query);
+        if (fetcher) tick();
+      }
+    });
+    tick();
+  }, 3000);
+  setInterval(tick, EVERY_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (!fetcher) tick();
+  });
+})();
+
+// "Finished, not yet seen": tell Halo when Atlas posts a reply (yours finishing, or one of its
+// scheduled check-ins) while you're not looking at Muse, and when you come back to it.
+// Muse shows a Stop button (data-testid hatch-composer-stop-button) while a reply streams;
+// a reply counts as finished once the last message has settled with no Stop button for 2 s.
+(() => {
+  const SETTLE_MS = 2000;
+  const lookingAtMuse = () => document.visibilityState === "visible" && document.hasFocus();
+  const generating = () => !!document.querySelector('[data-testid="hatch-composer-stop-button"]');
+  const lastMessage = () => {
+    const all = document.querySelectorAll(".hatch-chat-groupable-bubble");
+    return all.length ? all[all.length - 1].innerText.trim() : "";
+  };
+
+  let seenText = null; // last message as of when it was reported or looked at
+  let candidate = null;
+  let since = 0;
+  let unseen = false;
+
+  const post = (chat_event, label) =>
+    window.postMessage({ __halo: "muse-chat", chat_event, label: label || "" }, location.origin);
+
+  setInterval(() => {
+    const text = lastMessage();
+    if (seenText === null) {
+      if (text) seenText = text; // whatever is there on load counts as already seen
+      return;
+    }
+    if (lookingAtMuse()) {
+      seenText = text;
+      candidate = null;
+      return;
+    }
+    if (generating() || !text || text === seenText) {
+      candidate = null;
+      return;
+    }
+    if (text !== candidate) {
+      candidate = text;
+      since = Date.now();
+      return;
+    }
+    if (Date.now() - since >= SETTLE_MS) {
+      seenText = text;
+      candidate = null;
+      unseen = true;
+      post("done", text.split("\n").find((l) => l.trim()) || "Reply ready");
+    }
+  }, 1000);
+
+  const back = () => {
+    if (unseen && lookingAtMuse()) {
+      unseen = false;
+      post("seen");
+    }
+  };
+  window.addEventListener("focus", back);
+  document.addEventListener("visibilitychange", back);
+})();

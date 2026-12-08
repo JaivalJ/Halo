@@ -1,0 +1,31 @@
+name: Windows portable build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run Rust tests
+        run: cargo test --locked
+      - name: Build portable ZIP
+        run: ./tools/package.ps1
+      - name: Run browser and native-host tests
+        run: |
+          node tests/gemini.cjs target/release/halo.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/web-usage.cjs target/release/halo.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: halo-windows-x64
+          path: |
+            dist/Halo-*-windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
