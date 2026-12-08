@@ -9,7 +9,7 @@ pub enum Detail { #[default] All, Hovered }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Summary { #[default] Weekly, Tightest }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Click { #[default] Automatic, Browser, Desktop, Cli, None }
+pub enum Click { #[default] Automatic, Browser, Chat, Desktop, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Source { #[default] Automatic, Local, Browser, Api, File, Shortcut }
 
@@ -29,7 +29,7 @@ macro_rules! settings_values {
 settings_values!(Layout, Vertical = "vertical", Horizontal = "horizontal", Compact = "compact");
 settings_values!(Detail, All = "all", Hovered = "hovered");
 settings_values!(Summary, Weekly = "weekly", Tightest = "tightest");
-settings_values!(Click, Automatic = "automatic", Browser = "browser", Desktop = "desktop", Cli = "cli", None = "none");
+settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop", Cli = "cli", None = "none");
 settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Api = "api", File = "file", Shortcut = "shortcut");
 
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -91,7 +91,7 @@ impl Preferences {
         result.topmost = value["topmost"].as_bool().unwrap_or(true);
         if let Some(definitions) = value.get("custom").unwrap_or(&legacy_custom).as_object() {
             for (id, entry) in definitions {
-                if id.is_empty() || id.len() > 30 || providers::is_builtin(id) ||
+                if id.is_empty() || id.len() > 30 || id == "chatgpt" || providers::is_builtin(id) ||
                     !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') { continue; }
                 let Some(name) = entry["name"].as_str().map(str::trim).filter(|n| {
                     !n.is_empty() && n.chars().count() <= 38 && !n.chars().any(char::is_control)
@@ -104,9 +104,13 @@ impl Preferences {
                 result.custom.insert(id.clone(), CustomProvider { name: name.to_string(), url: url.to_string() });
             }
         }
+        let mut migrate_chat = false;
         if let Some(list) = value["visible"].as_array() {
+            let has_codex = list.iter().any(|id| id.as_str() == Some("codex"));
+            migrate_chat = !has_codex && list.iter().any(|id| id.as_str() == Some("chatgpt"));
             result.visible.clear();
             for id in list.iter().filter_map(Value::as_str) {
+                let id = if id == "chatgpt" && migrate_chat { "codex" } else { id };
                 if (providers::is_builtin(id) || result.custom.contains_key(id)) && !result.enabled(id) {
                     result.visible.push(id.to_string());
                 }
@@ -114,11 +118,18 @@ impl Preferences {
         }
         if let Some(entries) = value["providers"].as_object() {
             for (id, entry) in entries {
+                if migrate_chat && id == "codex" { continue; }
+                let legacy_chat = migrate_chat && id == "chatgpt";
+                let id = if legacy_chat { "codex" } else { id };
                 if !providers::is_builtin(id) && !result.custom.contains_key(id) { continue; }
                 let source = Source::read(entry["source"].as_str());
-                let click = Click::read(entry["click"].as_str());
+                let click = match Click::read(entry["click"].as_str()) {
+                    Click::Browser if legacy_chat => Click::Chat,
+                    Click::Chat if id != "codex" => Click::Automatic,
+                    click => click,
+                };
                 let color = entry["color"].as_str().and_then(parse_color);
-                result.providers.insert(id.clone(), ProviderSettings {
+                result.providers.insert(id.to_owned(), ProviderSettings {
                     click,
                     source: if sources(id).contains(&source) { source } else { Source::Automatic },
                     color,
@@ -237,5 +248,31 @@ mod tests {
         assert_eq!(saved.provider("mine").color, None);
         assert!(!saved.enabled("cursor"));
         assert!(Preferences::parse(saved.to_json(), Value::Null) == saved);
+    }
+
+    #[test]
+    fn combines_legacy_tiles_and_keeps_the_visible_tiles_settings() {
+        let choices = json!({
+            "chatgpt": {"click":"browser", "source":"file", "color":"#309878"},
+            "codex": {"click":"cli", "source":"local", "color":"#9a83ff"}
+        });
+        let both = Preferences::parse(json!({
+            "visible": ["chatgpt", "claude", "codex", "gemini"],
+            "providers": choices
+        }), Value::Null);
+        assert_eq!(both.visible, ["claude", "codex", "gemini"]);
+        assert_eq!(both.provider("codex").click, Click::Cli);
+        assert_eq!(both.provider("codex").source, Source::Local);
+
+        let chat = Preferences::parse(json!({
+            "visible": ["muse", "chatgpt", "claude"],
+            "providers": choices
+        }), Value::Null);
+        assert_eq!(chat.visible, ["muse", "codex", "claude"]);
+        assert_eq!(chat.provider("codex").click, Click::Chat);
+        assert_eq!(chat.provider("codex").source, Source::File);
+        assert_eq!(chat.provider("codex").color, Some(0xFF30_9878));
+        assert!(!chat.providers.contains_key("chatgpt"));
+        assert!(Preferences::parse(chat.to_json(), Value::Null) == chat);
     }
 }

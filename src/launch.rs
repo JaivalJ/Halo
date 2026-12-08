@@ -75,6 +75,10 @@ pub fn run_provider(id: &str) {
     let prefs = Preferences::load();
     let click = prefs.provider(id).click;
     if click == Click::None { return; }
+    if click == Click::Chat {
+        shell_open(providers::codex::CHAT_URL, None, false);
+        return;
+    }
     if click == Click::Cli {
         if let Some(command) = providers::catalog::command(id) {
             shell_open("cmd.exe", Some(&format!("/d /k {command}")), false);

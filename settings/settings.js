@@ -7,7 +7,7 @@ const sourceLabels = {
   api: "API key", file: "Local usage file", shortcut: "Shortcut only",
 };
 const clickLabels = {
-  automatic: "Automatic", browser: "Open in browser", desktop: "Open desktop app",
+  automatic: "Automatic", browser: "Open in browser", desktop: "Open Windows app", chat: "Open ChatGPT in browser",
   cli: "Open CLI", none: "Do nothing",
 };
 const defaultColor = "#9CB4E8";
@@ -106,6 +106,7 @@ function updatePreview() {
 function field(labelText, choices, labels, current, change) {
   const label = make("label", "field");
   const select = document.createElement("select");
+  select.setAttribute("aria-label", labelText);
   for (const key of choices) select.add(new Option(labels[key], key));
   select.value = choices.includes(current) ? current : choices.at(-1);
   select.addEventListener("change", () => {
@@ -121,17 +122,41 @@ function providerOptions(app, dot) {
   row.id = "options-" + app.id;
   const setting = prefs.providers[app.id] ?? {};
   const actions = ["automatic", "browser"];
+  const labels = app.id === "codex"
+    ? { ...clickLabels, browser: "Open Codex in browser", cli: "Open Codex CLI" }
+    : clickLabels;
+  if (app.id === "codex") actions.push("chat");
   if (app.desktop) actions.push("desktop");
   if (app.cli) actions.push("cli");
   actions.push("none");
   const sourceNote = make("p", "source-note");
+  const clickNote = make("p", "source-note click-note");
+  function describeClick(action) {
+    if (action === "automatic") {
+      const resume = ["claude", "codex"].includes(app.id) ? "Returns to a finished terminal session when available. " : "";
+      const launch = app.desktop
+        ? "Opens the Windows app when available and uses the website if it can’t open the app."
+        : "Opens the website for this app.";
+      clickNote.textContent = resume + launch;
+    } else if (action === "desktop") {
+      clickNote.textContent = "Opens the installed Windows app.";
+    } else if (action === "cli") {
+      clickNote.textContent = "Starts the app’s command-line tool in a terminal.";
+    } else if (action === "none") {
+      clickNote.textContent = "Disables click-to-open. Hover to see usage.";
+    } else {
+      clickNote.textContent = "Opens the selected page in your default browser.";
+    }
+  }
   function describeSource(source) {
     if (source === "file") {
       sourceNote.textContent = "Reading file: %APPDATA%\\Halo\\usage\\" + app.id + ".json";
     } else if ((source === "api" || source === "automatic") && app.api_key) {
       sourceNote.textContent = "Uses " + app.api_key + " from your Windows environment.";
     } else if (source === "browser" || (source === "automatic" && app.sources.includes("browser"))) {
-      sourceNote.textContent = "For Chrome connection instructions, see Setup.";
+      sourceNote.textContent = "Halo’s extension reads usage from your signed-in Chrome tab. See Usage setup for instructions.";
+      if (source === "automatic" && app.id === "claude") sourceNote.textContent += " Halo can fall back to the local Claude Code account.";
+      if (source === "automatic" && app.id === "codex") sourceNote.textContent = "Uses your Codex CLI sign-in first, followed by a reading from signed-in Chrome when available.";
     } else if (source === "local") {
       sourceNote.textContent = "Sign in through the app’s CLI on this PC.";
     } else if (source === "shortcut") {
@@ -142,16 +167,27 @@ function providerOptions(app, dot) {
     sourceNote.hidden = !sourceNote.textContent;
   }
   const source = selectedSource(app);
+  const click = actions.includes(setting.click) ? setting.click : "automatic";
   describeSource(source);
-  row.append(
-    field("Usage source", app.sources, sourceLabels, source, value => {
-      settingsFor(app.id).source = value;
-      describeSource(value);
-      if (view === "widget") dot.closest(".app-row").querySelector(".app-source").textContent = sourceLabels[value];
-    }),
-    field("Click action", actions, clickLabels, setting.click ?? "automatic", value => { settingsFor(app.id).click = value; }),
-    sourceNote,
-  );
+  describeClick(click);
+  const usageField = field("Usage source", app.sources, sourceLabels, source, value => {
+    settingsFor(app.id).source = value;
+    describeSource(value);
+    if (view === "widget") dot.closest(".app-row").querySelector(".app-source").textContent = sourceLabels[value];
+  });
+  const clickField = field("Click action", actions, labels, click, value => {
+    settingsFor(app.id).click = value;
+    describeClick(value);
+  });
+  sourceNote.id = "source-help-" + app.id;
+  clickNote.id = "click-help-" + app.id;
+  usageField.querySelector("select").setAttribute("aria-describedby", sourceNote.id);
+  clickField.querySelector("select").setAttribute("aria-describedby", clickNote.id);
+  const usageControl = make("div", "");
+  usageControl.append(usageField, sourceNote);
+  const clickControl = make("div", "");
+  clickControl.append(clickField, clickNote);
+  row.append(usageControl, clickControl);
   const colorRow = make("span", "color-actions");
   const color = document.createElement("input");
   color.type = "color";
@@ -195,7 +231,7 @@ function providerOptions(app, dot) {
     );
     row.append(buttons);
   }
-  if (view === "widget" || !app.sources.includes("automatic")) {
+  if (view === "widget") {
     row.append(button("secondary connect-option", "Connection instructions", () => openConnection(app.id)));
   }
   return row;
@@ -251,10 +287,9 @@ function providerRow(app, index) {
     view === "library" ? availability(app) : sourceLabels[source]));
   row.append(logo(app), label, dot);
   if (view === "library") {
-    const connect = button("app-open setup-open", "Connect", () => openConnection(app.id));
-    connect.setAttribute("aria-label", "Connect " + app.name);
-    if (app.sources.some(mode => ["local", "browser", "api"].includes(mode))) row.append(connect);
-    else row.append(make("span", "connect-spacer"));
+    const setup = button("app-open setup-open", "Usage setup", () => openConnection(app.id));
+    setup.setAttribute("aria-label", "Usage setup for " + app.name);
+    row.append(setup);
   }
   row.append(options);
   if (Number.isInteger(index)) {
@@ -278,12 +313,10 @@ function providerRow(app, index) {
 }
 
 function availability(app) {
-  if (app.id === "codex") return "Tracks usage · CLI or Chrome";
-  if (app.id === "chatgpt") return "Chat shortcut · local file available";
-  if (app.sources.includes("local")) return "Usage via CLI or Chrome";
-  if (app.sources.includes("browser")) return "Usage via Chrome";
-  if (app.sources.includes("api")) return "Usage via API key";
-  return "Shortcut · local file available";
+  if (app.sources.includes("local")) return "Tracks usage through CLI or Chrome";
+  if (app.sources.includes("browser")) return "Reads usage from your signed-in Chrome tab";
+  if (app.sources.includes("api")) return "Reads usage with an API key";
+  return "Website shortcut · optional usage file";
 }
 
 function renderApps() {
@@ -344,11 +377,31 @@ function renderInstructions() {
   select.value = app?.id ?? "";
   const box = $("app-instructions");
   box.replaceChildren();
-  $("setup-chrome").hidden = Boolean(app && !app.sources.includes("browser"));
   if (!app) {
-    box.append(make("p", "hint", "Browser usage starts with the Chrome extension below. Choose an app for its other connection options."));
+    $("setup-chrome").hidden = true;
+    box.append(make("p", "hint", "Choose an app to see how Halo can read its usage."));
     return;
   }
+  const source = selectedSource(app);
+  const browser = app.sources.includes("browser");
+  const local = app.sources.includes("local");
+  $("setup-chrome").hidden = !(source === "browser" || source === "automatic" && browser && !local);
+
+  const methods = make("label", "field");
+  const method = make("select", "");
+  method.id = "setup-source";
+  method.setAttribute("aria-label", "Usage source");
+  for (const source of app.sources) method.add(new Option(sourceLabels[source], source));
+  method.value = source;
+  method.addEventListener("change", () => {
+    settingsFor(app.id).source = method.value;
+    changed();
+    renderSetupView();
+    $("setup-source").focus();
+  });
+  methods.append("Usage source", method);
+  box.append(methods);
+
   const shown = prefs.visible.includes(app.id);
   if (!shown) {
     const add = button("primary", "Add to widget", () => {
@@ -360,37 +413,48 @@ function renderInstructions() {
       $("setup-app").focus();
     });
     const enable = make("div", "connection-enable");
-    enable.append(make("p", "hint", "Add " + app.name + " to the widget and save before connecting usage."), add);
+    enable.append(make("p", "hint", "Add " + app.name + " to show it on the widget, then save your changes."), add);
     box.append(enable);
   } else if (dirty) {
-    box.append(make("p", "hint", "Save your widget changes before syncing usage."));
-  }
-  const source = selectedSource(app);
-  if (shown && app.sources.includes("automatic") && source !== "automatic") {
-    box.append(make("p", "hint", "The widget currently uses " + sourceLabels[source].toLowerCase() + " for this app."));
+    box.append(make("p", "hint", "Save your widget changes to apply them."));
   }
   if (app.id === "codex") {
-    box.append(make("p", "hint", "Codex uses your ChatGPT account to show the usage windows OpenAI reports. If ChatGPT and Codex share an allowance on your plan, those windows can cover both."));
-  } else if (app.id === "chatgpt") {
-    box.append(make("p", "hint", "This tile opens regular ChatGPT. Use the Codex tile to see the usage windows Halo reads from your ChatGPT account."));
+    box.append(make("p", "hint", "This tile shows the usage windows OpenAI reports for your ChatGPT account. Use Click action to choose which app, browser page, or CLI opens."));
   }
   const paths = make("ul", "connection-paths");
-  if (app.sources.includes("browser")) {
-    paths.append(make("li", "", "Chrome. Load Halo’s extension below, sign in, and open " + app.name + " using the link in step 3. In Options, choose Automatic or Signed-in Chrome tab."));
+  if (source === "automatic" && local) {
+    const order = app.id === "claude"
+      ? "Automatic checks for a recent reading from Chrome, then tries your Claude Code sign-in."
+      : "Automatic tries your Codex CLI sign-in first, then a reading from Chrome.";
+    paths.append(make("li", "", order + " Choose Signed-in Chrome tab above for browser setup."));
   }
-  if (app.sources.includes("local")) {
-    paths.append(make("li", "", "CLI. Open " + app.command + " in your terminal and sign in with your account. In Halo’s Options, choose Local CLI account or Automatic."));
+  if (!$("setup-chrome").hidden) {
+    paths.append(make("li", "", "Chrome. Load Halo’s extension below, then open the usage page and sign in using that Chrome profile."));
   }
-  if (app.api_key) {
-    paths.append(make("li", "", "API key. Create a key with " + app.name + ". In Windows, open Edit environment variables for your account and save it as " + app.api_key + ". Restart Halo and select API key in Options."));
+  if (source === "local" || (source === "automatic" && local)) {
+    paths.append(make("li", "", "CLI. Open " + app.command + " in your terminal and sign in with the account you use in the desktop app. You can use the desktop app after signing in to the CLI. Halo reads the account’s allowance."));
   }
-  if (!app.sources.includes("automatic")) {
-    paths.append(make("li", "", "Shortcut. Halo opens the app from your widget. You can supply your own usage reading as a local file."));
+  if (app.api_key && (source === "api" || source === "automatic")) {
+    paths.append(make("li", "", "API key. Create a key with " + app.name + ". In Windows, open Edit environment variables for your account and save it as " + app.api_key + ". Restart Halo to load the key."));
   }
-  const file = make("li", "", "Local file. Choose Local usage file in Options and save your reading to ");
-  file.append(make("code", "", "%APPDATA%\\Halo\\usage\\" + app.id + ".json"), ".");
-  paths.append(file);
+  if (source === "shortcut") {
+    paths.append(make("li", "", "Shortcut. Use the icon to open the app from your widget. To display usage, choose Local usage file and supply your own readings."));
+  }
+  if (source === "file") {
+    const file = make("li", "", "Save a JSON reading to ");
+    file.append(make("code", "", "%APPDATA%\\Halo\\usage\\" + app.id + ".json"), ". Choose Refresh now in Halo’s widget menu after updating the file.");
+    file.append(make("pre", "usage-example", JSON.stringify({ limits: [{ label: "Weekly", used_percent: 25 }] }, null, 2)));
+    paths.append(file);
+  }
   box.append(paths);
+}
+
+function renderSetupView() {
+  renderInstructions();
+  if (!$("setup-chrome").hidden) {
+    renderSetup();
+    void checkConnection();
+  }
 }
 
 function renderSetup() {
@@ -409,7 +473,7 @@ function renderSetup() {
     if (!reading || (!setupApp && !["automatic", "browser"].includes(mode))) continue;
     const app = catalog.find(entry => entry.id === id);
     const row = make("div", "reading-row");
-    const site = make("a", "provider-link", "Open " + app.name);
+    const site = make("a", "provider-link", "Open " + (id === "codex" ? "Codex usage" : app.name));
     site.href = reading.url;
     site.target = "_blank";
     site.rel = "noopener noreferrer";
@@ -425,6 +489,7 @@ function renderSetup() {
 
 async function checkConnection() {
   const check = $("check-connection");
+  if (check.disabled) return;
   check.disabled = true;
   try {
     setup = await request("api/setup");
@@ -448,9 +513,7 @@ function switchView(next, focus = true) {
     else tab.removeAttribute("aria-current");
   }
   if (view === "setup") {
-    renderInstructions();
-    renderSetup();
-    void checkConnection();
+    renderSetupView();
   } else {
     renderApps();
   }
@@ -489,7 +552,7 @@ function saveCustom(event) {
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 23) || "custom-app";
     id = base;
     let suffix = 2;
-    while (Object.hasOwn(prefs.custom, id) || catalog.some(app => app.id === id)) id = base + "-" + suffix++;
+    while (id === "chatgpt" || Object.hasOwn(prefs.custom, id) || catalog.some(app => app.id === id)) id = base + "-" + suffix++;
     prefs.visible.push(id);
   }
   prefs.custom[id] = { name, url };
@@ -617,8 +680,7 @@ $("topmost").addEventListener("change", event => {
 $("check-connection").addEventListener("click", checkConnection);
 $("setup-app").addEventListener("change", event => {
   setupApp = event.target.value;
-  renderInstructions();
-  renderSetup();
+  renderSetupView();
   $("setup-app").focus();
 });
 $("discard").addEventListener("click", () => load(true));

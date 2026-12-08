@@ -5,12 +5,13 @@ use super::{config_dir, get_json, read_json, Limit, OpenTarget, Provider, Usage}
 pub struct Codex;
 
 const APP: &str = "Codex";
+pub const CHAT_URL: &str = "https://chatgpt.com/";
 
 impl Provider for Codex {
     fn id(&self) -> &'static str { "codex" }
 
     fn name(&self) -> &'static str {
-        "Codex"
+        "ChatGPT / Codex"
     }
 
     fn open(&self) -> OpenTarget {

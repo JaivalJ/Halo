@@ -17,7 +17,6 @@ macro_rules! entry {
 }
 
 pub const SERVICES: &[Entry] = &[
-    entry!("chatgpt", "ChatGPT", "Chat and research", "https://chatgpt.com/", "OpenAI.Codex_2p2nqsd0c76g0!App"),
     entry!("perplexity", "Perplexity", "Chat and research", "https://www.perplexity.ai/", "Comet"),
     entry!("copilot", "Microsoft Copilot", "Chat and research", "https://copilot.microsoft.com/", "Microsoft.Copilot_8wekyb3d8bbwe!App"),
     entry!("grok", "Grok", "Chat and research", "https://grok.com/"),

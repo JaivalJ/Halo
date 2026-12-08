@@ -79,7 +79,7 @@
       <section id="view-library" class="library" hidden>
         <div class="intro">
           <h1 tabindex="-1">App library</h1>
-          <p>Turn on an app to add it to your widget. Use Connect for account setup.</p>
+          <p>Switch on an app to show it on your widget. Use Usage setup to see which readings Halo can display and how to get them.</p>
         </div>
         <div class="browse">
           <label class="search-label"><span class="sr-only">Find an app</span><input id="search" type="search" placeholder="Find an app" autocomplete="off"></label>
@@ -90,14 +90,14 @@
       <section id="view-setup" class="setup" hidden>
         <div class="intro">
           <h1 tabindex="-1">Connect your apps</h1>
-          <p>Choose an app for instructions. Halo uses your existing account where usage tracking is available.</p>
+          <p>Choose an app and a usage source. A Windows app or CLI can be set as the widget’s click action separately.</p>
         </div>
         <section class="app-connection" aria-labelledby="app-connection-title">
           <h2 id="app-connection-title">Choose an app</h2>
           <label class="field"><span class="sr-only">App to connect</span><select id="setup-app"></select></label>
           <div id="app-instructions"></div>
         </section>
-        <section id="setup-chrome" aria-label="Chrome setup">
+        <section id="setup-chrome" aria-label="Chrome setup" hidden>
         <div class="connection-panel">
           <div><h2>Chrome connection</h2><p id="connection-status" role="status"></p></div>
           <button id="check-connection" type="button" class="secondary">Check again</button>

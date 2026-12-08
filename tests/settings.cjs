@@ -76,7 +76,9 @@ async function testServer() {
   assert.equal(fresh.setup.chrome_version, null);
   assert.equal(fresh.setup.readings.gemini.sampled_at, null);
   assert.deepEqual(fresh.preferences.visible, defaults);
-  assert.equal(fresh.catalog.length, 36);
+  assert.equal(fresh.catalog.length, 35);
+  assert.equal(fresh.catalog.find(app => app.id === "codex").name, "ChatGPT / Codex");
+  assert.ok(!fresh.catalog.some(app => app.id === "chatgpt"));
   assert.equal(new Set(fresh.catalog.map(app => app.id)).size, fresh.catalog.length);
   assert.equal(typeof fresh.startup, "boolean");
   assert.equal(fs.existsSync(prefsFile), false);
@@ -139,6 +141,13 @@ async function testServer() {
   assert.deepEqual(migrated.preferences.visible, ["workspace-qa", "claude"]);
   assert.deepEqual(migrated.preferences.custom, edited.preferences.custom);
   assert.equal(migrated.preferences.layout, "horizontal");
+  fs.writeFileSync(prefsFile, JSON.stringify({
+    visible: ["workspace-qa", "chatgpt", "claude"],
+    providers: { chatgpt: { click: "browser", source: "file", color: "#136F63" } },
+  }));
+  const merged = await get("api/state");
+  assert.deepEqual(merged.preferences.visible, ["workspace-qa", "codex", "claude"]);
+  assert.deepEqual(merged.preferences.providers.codex, { click: "chat", source: "file", color: "#136F63" });
   await stop();
   for (const file of ["preferences.json", "providers.json", "chrome-connection.json", "gemini.json"]) {
     fs.unlinkSync(path.join(halo, file));
@@ -167,6 +176,9 @@ async function testBrowser(modulePath) {
       await page.getByText("Saved to Halo", { exact: true }).waitFor();
     };
     await heading("Connect your apps").waitFor();
+    const chromeSetup = page.getByRole("region", { name: "Chrome setup" });
+    assert.equal(await chromeSetup.isVisible(), false);
+    await page.getByLabel("App to connect").selectOption("gemini");
     await page.getByText("Waiting for a reading").first().waitFor();
     const openGemini = page.getByRole("link", { name: "Open Gemini", exact: true });
     assert.equal(await openGemini.getAttribute("href"), "https://gemini.google.com/usage");
@@ -198,7 +210,7 @@ async function testBrowser(modulePath) {
     assert.deepEqual(await page.locator("#preview-pill .preview-tile").evaluateAll(nodes => nodes.map(node => node.dataset.app)),
       ["claude", "codex", "gemini", "muse"]);
     await option("Gemini");
-    await page.getByLabel("Usage source").selectOption("file");
+    await page.getByRole("combobox", { name: "Usage source", exact: true }).selectOption("file");
     await page.getByText(/usage\\gemini\.json/).waitFor();
     await page.getByLabel("Click action").selectOption("none");
     await page.getByLabel("Accent color for Gemini").fill("#205e67");
@@ -211,8 +223,9 @@ async function testBrowser(modulePath) {
     if (shot) await page.screenshot({ path: shot });
 
     await nav("App library");
-    await page.getByText("Chat shortcut · local file available", { exact: true }).waitFor();
-    await page.getByText("Tracks usage · CLI or Chrome", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Usage setup for / }).count(), 35);
+    await page.getByText("Website shortcut · optional usage file", { exact: true }).first().waitFor();
+    await page.getByText("Tracks usage through CLI or Chrome", { exact: true }).first().waitFor();
     const logos = await page.locator("#app-list .brand-art").evaluateAll(async nodes => {
       const sheet = new Image();
       sheet.src = new URL("brands.png", location.href).href;
@@ -230,13 +243,38 @@ async function testBrowser(modulePath) {
           art.some((channel, offset) => offset % 4 === 3 && channel > 125);
       });
     });
-    assert.deepEqual(logos, Array(36).fill(true));
-    await click("Connect Codex");
+    assert.deepEqual(logos, Array(35).fill(true));
+    await option("ChatGPT / Codex");
+    await page.getByText(/Returns to a finished terminal session/).waitFor();
+    const actions = page.getByLabel("Click action", { exact: true }).locator("option");
+    assert.deepEqual(await actions.allTextContents(), [
+      "Automatic", "Open Codex in browser", "Open ChatGPT in browser", "Open Windows app", "Open Codex CLI", "Do nothing",
+    ]);
+    await click("Usage setup for ChatGPT / Codex");
     assert.equal(await page.getByLabel("App to connect").inputValue(), "codex");
-    await page.getByText(/uses your ChatGPT account/).waitFor();
+    await page.getByText(/usage windows OpenAI reports for your ChatGPT account/).waitFor();
     await page.getByText(/Open codex in your terminal/).waitFor();
+    const setupSource = page.getByRole("combobox", { name: "Usage source", exact: true });
+    await setupSource.selectOption("browser");
+    await chromeSetup.waitFor();
+    await page.getByRole("link", { name: "Open Codex usage" }).waitFor();
+    await setupSource.selectOption("local");
+    await page.getByText(/sign in with the account you use in the desktop app/).waitFor();
+    assert.equal(await chromeSetup.isVisible(), false);
+    await save();
+    assert.equal((await get("api/state")).preferences.providers.codex.source, "local");
     await nav("App library");
     const search = page.getByRole("searchbox", { name: "Find an app" });
+    await search.fill("Midjourney");
+    await option("Midjourney");
+    await page.getByText("Opens the website for this app.", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("Click action", { exact: true }).locator("[value=desktop]").count(), 0);
+    await click("Usage setup for Midjourney");
+    await page.getByText(/choose Local usage file and supply your own readings/).waitFor();
+    await setupSource.selectOption("file");
+    await page.getByText(/usage\\midjourney\.json/).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
+    await nav("App library");
     await search.fill("cursor");
     assert.equal(await toggle("Cursor").isChecked(), false);
     await option("Cursor");
@@ -244,14 +282,14 @@ async function testBrowser(modulePath) {
     await search.fill("QzX nonexistent");
     await page.getByText("No apps match your search.").waitFor();
     await search.fill("deepseek");
-    await click("Connect DeepSeek API");
+    await click("Usage setup for DeepSeek API");
     await page.getByText(/save it as DEEPSEEK_API_KEY/).waitFor();
     assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
     await click("Add to widget");
-    await page.getByText(/Save your widget changes before syncing/).waitFor();
+    await page.getByText("Save your widget changes to apply them.", { exact: true }).waitFor();
     await nav("App library");
     await option("DeepSeek API");
-    await page.getByLabel("Usage source").selectOption("api");
+    await page.getByRole("combobox", { name: "Usage source", exact: true }).selectOption("api");
     await page.getByText(/Uses DEEPSEEK_API_KEY/).waitFor();
     assert.equal(await toggle("DeepSeek API").isChecked(), true);
     await click("Add custom app");
@@ -291,7 +329,7 @@ async function testBrowser(modulePath) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, section);
     }
     await nav("Widget");
-    for (const id of ["Claude", "Codex", "Gemini", "Muse", "DeepSeek API", "Lab notes"]) {
+    for (const id of ["Claude", "ChatGPT / Codex", "Gemini", "Muse", "DeepSeek API", "Lab notes"]) {
       await toggle(id).click();
       await toggle(id).waitFor({ state: "hidden" });
     }

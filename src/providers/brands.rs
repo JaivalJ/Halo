@@ -51,7 +51,11 @@ struct NativePixels([u8; BRAND_BYTES * BRANDS.len()]);
 static NATIVE: NativePixels = NativePixels(*include_bytes!("../../assets/brand-pixels.bin"));
 
 pub fn index(id: &str) -> Option<usize> {
-    let id = if id == "deepseek-api" { "deepseek" } else { id };
+    let id = match id {
+        "deepseek-api" => "deepseek",
+        "codex" => "chatgpt",
+        _ => id,
+    };
     BRANDS.iter().position(|(brand, _)| *brand == id)
 }
 

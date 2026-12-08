@@ -66,8 +66,13 @@ pub fn web(id: &str) -> Result<Usage, String> {
 }
 
 pub fn file(id: &str) -> Result<Usage, String> {
-    let path = file_path(id);
-    let raw = std::fs::read_to_string(path).map_err(|_| format!("Add usage/{id}.json"))?;
+    let raw = std::fs::read_to_string(file_path(id)).or_else(|error| {
+        if id == "codex" && error.kind() == std::io::ErrorKind::NotFound {
+            std::fs::read_to_string(file_path("chatgpt"))
+        } else {
+            Err(error)
+        }
+    }).map_err(|_| format!("Add usage/{id}.json"))?;
     let value: Value = serde_json::from_str(&raw).map_err(|_| "Invalid usage file")?;
     decode(&value).ok_or_else(|| "No valid limits in usage file".into())
 }
