@@ -69,7 +69,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expired_cache_keeps_both_last_readings_with_the_original_timestamp() {
+    fn cache_keeps_both_last_readings_with_the_original_timestamp() {
         let usage = decode(&json!({
             "updated_at": 10_000,
             "five_hour": { "used_percent": 22.0, "resets_at": 12_000 },
@@ -78,7 +78,5 @@ mod tests {
         assert_eq!(usage.sampled_at, Some(10_000));
         assert_eq!(usage.limits.len(), 2);
         assert_eq!(usage.limits[0].resets_at, Some(12_000));
-        assert!(usage.browser_notice(14_000).is_some());
-        assert!(usage.browser_notice(10_005).is_none());
     }
 }

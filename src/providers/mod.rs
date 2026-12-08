@@ -73,9 +73,8 @@ impl Usage {
         Self { plan, limits, sampled_at: None }
     }
 
-    pub fn browser_notice(&self, now: i64) -> Option<String> {
-        self.sampled_at.filter(|&at| now.saturating_sub(at) > 3600)
-            .map(|_| "Last reading · open the provider in Chrome".into())
+    pub fn browser_needs_refresh(&self, now: i64) -> bool {
+        self.sampled_at.is_some_and(|at| now.saturating_sub(at) > 3600)
     }
 }
 

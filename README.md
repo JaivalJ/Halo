@@ -6,7 +6,7 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 
 1. Download the Windows ZIP from [GitHub Releases](https://github.com/JaivalJ/Halo/releases/latest) and choose **Extract All**. Keep the `extension` folder next to `Halo.exe`.
 2. Open `Halo.exe`. On a fresh install, Halo opens **Connect apps** in your default browser. You can also find your app in the **App library** and click **Usage setup**. Choose one of the actions for that app to start tracking. Halo adds the app to the widget and applies the connection in the same step.
-3. For browser usage, install the Halo extension once in each Chrome profile you use to sign in. Halo shows those steps when it has no extension check-in or browser reading yet. In Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Then use the app’s **Open in Chrome** action and use **Check connection** to see when a reading arrives. For a supported CLI, use its sign-in action or reuse your existing sign-in.
+3. For browser usage, install the Halo extension once in each Chrome profile you use to sign in. **Connect your apps** checks the Chrome profile that opened Halo Settings. If the extension is missing, **Show extension install steps** takes you to the instructions. In Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Then refresh Halo Settings, use the provider’s **Open in Chrome** action, and select **Check connection** to see when a reading arrives. For a supported CLI, use its sign-in action or reuse your existing sign-in.
 
 When upgrading, quit Halo before replacing the app files. To update an existing Chrome extension, open the Extensions page and press **Reload** on Halo after replacing its files. Then refresh the provider tabs. Your Halo settings carry over when you open the new version.
 
@@ -28,7 +28,7 @@ Right-click the widget and choose **Settings**. Halo opens the settings page in 
 
 - **Claude** uses a fresh Chrome reading first in Automatic, then tries the Claude Code account when that reading ages out or the five-hour window resets. If Anthropic rate limits the local source, Halo waits before retrying and honors longer provider retry delays. Claude’s browser adapter needs a session with one organization selected by the account response.
 - **ChatGPT / Codex** shows the usage windows OpenAI reports, using the local Codex CLI account first and signed-in Chrome as a fallback. Under **Click action**, choose the desktop app, ChatGPT web, Codex web, or the Codex CLI. If both tiles were visible in an older version, Halo keeps the Codex tile’s order and settings.
-- **Gemini** shows the five-hour and weekly meters Google reports for your plan. Open a signed-in Gemini chat or its Usage limits page to sync. Halo keeps the last readings across app restarts and flags them after an hour without a fresh browser sample.
+- **Gemini** shows the five-hour and weekly meters Google reports for your plan. Open a signed-in Gemini chat or its Usage limits page to sync.
 - **Muse** gets usage and reply status through the Chrome extension.
 - **Cursor** reads included usage and any separate model pools the signed-in dashboard returns.
 - **Perplexity** and **Mistral Le Chat** show the remaining counts returned for each feature. In Perplexity’s **Click action**, choose the Microsoft Store desktop app, Comet, or the website. Usage readings come from your signed-in Perplexity account in Chrome while you work in your choice of app.
@@ -36,6 +36,8 @@ Right-click the widget and choose **Settings**. Halo opens the settings page in 
 - **Grok** reads the free-tier allowance fields. Plans without those fields can use the shortcut or local-file mode.
 
 Browser adapters sync from signed-in pages using the existing session. Account quotas can be shared between a service’s browser, desktop, and terminal products. Halo doesn’t estimate unreported caps. Some adapters use internal provider endpoints, so a service update can temporarily interrupt sync.
+
+The hover card shows when each app last reported usage. Standard layouts also show a short age on each widget tile. Halo dims readings after 24 hours without a new sample. An expired usage window can say **awaiting refresh** before the tile reaches 24 hours. **Refresh now** checks all enabled apps. Browser readings still depend on open, signed-in provider pages.
 
 ## Track a paid account or developer API
 

@@ -82,6 +82,7 @@ async function testServer() {
   const fresh = await get("api/state");
   assert.equal(fresh.first_run, true);
   assert.equal(fresh.setup.extension_present, fs.existsSync(chromeManifest));
+  assert.equal(fresh.setup.extension_id, "iniinbobdkokjobaopkenhoedkmcbicb");
   assert.equal(path.resolve(fresh.setup.extension_folder), extension);
   assert.equal(fresh.setup.chrome_version, null);
   assert.equal(fresh.setup.readings.gemini.sampled_at, null);
@@ -177,7 +178,7 @@ async function testBrowser(modulePath) {
   await start();
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 880 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 880 }, reducedMotion: "reduce" });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const page = await context.newPage();
     const exceptions = [];
@@ -202,7 +203,14 @@ async function testBrowser(modulePath) {
     await click("Copy usage page");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "https://gemini.google.com/usage");
     await page.getByText(/First, install the Halo extension/).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), true);
+    const warning = page.getByText("Halo extension not detected in this Chrome profile", { exact: true });
+    await warning.waitFor();
+    await click("Show extension install steps");
+    assert.equal(await chromeSetup.locator("summary").evaluate(el => document.activeElement === el), true);
+    assert.ok(await chromeSetup.locator("summary").evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return bounds.top >= 0 && bounds.bottom <= innerHeight;
+    }));
     assert.equal(await chromeSetup.getAttribute("open"), "");
     await click("Copy address");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "chrome://extensions");
@@ -220,6 +228,22 @@ async function testBrowser(modulePath) {
     await click("Check connection");
     await page.getByText(/Halo last heard from the extension/).waitFor();
     await page.getByText(/Last reading from Chrome/).waitFor();
+    assert.equal(await warning.isVisible(), true, "A reading from another profile cannot prove local installation");
+    await page.evaluate(() => {
+      Object.defineProperty(window.chrome, "runtime", {
+        configurable: true,
+        value: {
+          sendMessage(id, message, receive) {
+            if (id !== "iniinbobdkokjobaopkenhoedkmcbicb" || message.type !== "halo-settings-check") {
+              throw new Error("Unexpected extension request");
+            }
+            receive({ installed: true });
+          },
+        },
+      });
+    });
+    await click("Check connection");
+    await warning.waitFor({ state: "hidden" });
     assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), false);
     await page.getByLabel("App to connect").selectOption("perplexity");
     await page.getByText(/keep working in Comet or the desktop app/).waitFor();
@@ -322,9 +346,11 @@ async function testBrowser(modulePath) {
     await page.getByText(/usage\\midjourney\.json/).waitFor();
     assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
     const usageInput = page.getByLabel("Import a JSON reading", { exact: true });
+    const sampledAt = Math.floor(Date.now() / 1000) - 3600;
     await usageInput.setInputFiles({
       name: "usage.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({
         secrets: "discard this",
+        updated_at: sampledAt,
         limits: [{ label: "Credits", credits: 12.5 }, { label: "Spend", currency: "USD", spend_minor: 199 }],
       })),
     });
@@ -334,6 +360,7 @@ async function testBrowser(modulePath) {
     const imported = JSON.parse(fs.readFileSync(path.join(halo, "usage", "midjourney.json")));
     assert.equal(imported.limits[0].credits, 12.5);
     assert.equal(imported.limits[1].spend_minor, 199);
+    assert.equal(imported.updated_at, sampledAt);
     assert.equal(imported.secrets, undefined);
     await nav("App library");
     await search.fill("cursor");

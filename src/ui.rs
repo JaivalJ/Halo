@@ -30,6 +30,15 @@ fn ago(secs: i64) -> String {
     }
 }
 
+fn reading_age(now: i64, updated_at: i64) -> String {
+    let seconds = now.saturating_sub(updated_at);
+    if seconds >= 86_400 {
+        format!("{}d ago", seconds / 86_400)
+    } else {
+        ago(seconds)
+    }
+}
+
 /// Lines the card spends on a service's finished items.
 fn done_lines(p: &Status) -> usize {
     match p.done.len() {
@@ -193,12 +202,20 @@ pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
             Reading::Credits(credits) => Some(credits),
             _ => None,
         });
-        let color = if p.error.is_some() { DIM } else {
-            percent.map_or(if count == Some(0) || credits == Some(0.0)
-                || balance.is_some_and(|(_, cents)| cents <= 0) { LOW } else { DIM }, |v| tone(p.color, v))
+        let stale = p.reading_is_stale(now);
+        let color = if stale {
+            DIM
+        } else if let Some(value) = percent {
+            tone(p.color, value)
+        } else if count == Some(0) || credits == Some(0.0) || balance.is_some_and(|(_, cents)| cents <= 0) {
+            LOW
+        } else if p.updated_at.is_some() {
+            p.color
+        } else {
+            DIM
         };
 
-        let track = if percent.is_some() { TRACK } else { color_track(p.color) };
+        let track = if percent.is_some() || stale { TRACK } else { color_track(p.color) };
         c.ring(ring_x, cy, RING_R, 2.5, track, color, percent.unwrap_or(0.0) / 100.0);
         draw_icon(c, p.icon, p.color, ring_x, cy, 1.0);
         if !grid.compact {
@@ -214,7 +231,15 @@ pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
                     }
                 }))
                 .unwrap_or_else(|| if p.open_only { "↗".into() } else { "–".into() });
-            c.text(&label, ring_x + RING_R + 5.0, cy - 10.0, 36.0, 20.0, 12.5, true, color, Align::Left);
+            let text_x = ring_x + RING_R + 5.0;
+            if let Some(at) = p.updated_at {
+                c.text(&label, text_x, cy - 14.0, 36.0, 17.0, 12.5, true, color, Align::Left);
+                let age = reading_age(now, at);
+                let short = if age == "just now" { "now" } else { &age };
+                c.text(short, text_x, cy + 3.0, 36.0, 11.0, 9.0, false, DIM, Align::Left);
+            } else {
+                c.text(&label, text_x, cy - 10.0, 36.0, 20.0, 12.5, true, color, Align::Left);
+            }
         }
 
         // Something finished here and you haven't looked yet: a green dot on the ring,
@@ -242,7 +267,6 @@ const LROW: f32 = 18.0;
 const BAR: f32 = 14.0;
 const MSG: f32 = 16.0;
 const SEP: f32 = 14.0;
-const FOOT: f32 = 16.0;
 
 pub fn card_height(st: &[&Status]) -> f32 {
     let mut h = CP;
@@ -254,9 +278,12 @@ pub fn card_height(st: &[&Status]) -> f32 {
         if p.error.is_some() || p.limits.is_empty() {
             h += MSG;
         }
+        if p.updated_at.is_some() {
+            h += MSG;
+        }
         h += LROW * done_lines(p) as f32;
     }
-    h + 4.0 + FOOT + CP
+    h + CP
 }
 
 pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
@@ -284,7 +311,7 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
         // One line + bar per limit.
         for l in &p.limits {
             let remaining = (!l.expired(now)).then(|| left(l)).flatten();
-            let color = if p.error.is_some() || l.expired(now) { DIM } else {
+            let color = if p.reading_is_stale(now) || l.expired(now) { DIM } else {
                 remaining.map_or(p.color, |lf| tone(p.color, lf))
             };
             let name = if p.id == "claude" && l.is_session() { "5-hour" } else { &l.label };
@@ -319,6 +346,15 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
             y += MSG;
         }
 
+        if let Some(at) = p.updated_at {
+            let mut caption = format!("Updated {}", reading_age(now, at));
+            if p.from_browser && p.reading_is_stale(now) {
+                caption.push_str(" · open in Chrome");
+            }
+            c.text(&caption, CP, y, inner, MSG, 10.5, false, DIM, Align::Left);
+            y += MSG;
+        }
+
         // Finished and not yet seen, newest first.
         let mut done: Vec<_> = p.done.iter().collect();
         done.sort_by_key(|i| std::cmp::Reverse(i.at));
@@ -334,18 +370,20 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
             y += LROW;
         }
     }
-
-    let updated = match st.iter().filter_map(|p| p.updated_at).max() {
-        Some(t) if now - t < 60 => "Updated just now".to_string(),
-        Some(t) => format!("Updated {} ago", timefmt::countdown(now - t)),
-        None => "Not updated yet".to_string(),
-    };
-    c.text(&updated, CP, y + 4.0, inner, FOOT, 10.5, false, DIM, Align::Left);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_ages_show_whole_elapsed_minutes_hours_or_days() {
+        assert_eq!(reading_age(100, 99), "just now");
+        assert_eq!(reading_age(180, 100), "1m ago");
+        assert_eq!(reading_age(3600, 1), "59m ago");
+        assert_eq!(reading_age(3601, 1), "1h ago");
+        assert_eq!(reading_age(86401, 1), "1d ago");
+    }
 
     #[test]
     fn prefers_the_selected_window_and_falls_back_after_its_reset() {

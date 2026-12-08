@@ -28,7 +28,7 @@ pub fn has_login() -> bool {
 }
 
 pub fn current_browser_reading(usage: &Usage, now: i64) -> bool {
-    usage.browser_notice(now).is_none()
+    !usage.browser_needs_refresh(now)
         && !usage.limits.iter().any(|limit| limit.is_session() && limit.expired(now))
 }
 

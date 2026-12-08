@@ -1,6 +1,7 @@
 use super::{browser_data_file, Currency, Limit, Reading, Usage};
 use crate::timefmt;
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::PathBuf;
 
 pub fn web_path(id: &str) -> PathBuf {
@@ -67,15 +68,22 @@ pub fn snapshot(value: &Value) -> Option<Value> {
 }
 
 pub fn save_file(id: &str, value: &Value) -> std::io::Result<()> {
-    let clean = snapshot(value).ok_or_else(|| std::io::Error::new(
+    let mut clean = snapshot(value).ok_or_else(|| std::io::Error::new(
         std::io::ErrorKind::InvalidData, "No valid usage readings in this file",
     ))?;
+    if let Some(sampled_at) = file_sample_time(value) {
+        clean["updated_at"] = json!(sampled_at);
+    }
     let path = file_path(id);
     if let Some(directory) = path.parent() { std::fs::create_dir_all(directory)?; }
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     let saved = std::fs::write(&temporary, clean.to_string()).and_then(|()| std::fs::rename(&temporary, path));
     if saved.is_err() { let _ = std::fs::remove_file(&temporary); }
     saved
+}
+
+fn file_sample_time(value: &Value) -> Option<i64> {
+    value["updated_at"].as_i64().filter(|&at| (1..=timefmt::now()).contains(&at))
 }
 
 pub fn web(id: &str) -> Result<Usage, String> {
@@ -87,13 +95,19 @@ pub fn web(id: &str) -> Result<Usage, String> {
 }
 
 pub fn file(id: &str) -> Result<Usage, String> {
-    let raw = std::fs::read_to_string(file_path(id)).or_else(|error| {
+    let mut file = std::fs::File::open(file_path(id)).or_else(|error| {
         if id == "codex" && error.kind() == std::io::ErrorKind::NotFound {
-            std::fs::read_to_string(file_path("chatgpt"))
+            std::fs::File::open(file_path("chatgpt"))
         } else {
             Err(error)
         }
     }).map_err(|_| format!("Add usage/{id}.json"))?;
+    let mut raw = String::new();
+    file.read_to_string(&mut raw).map_err(|_| format!("Can't read usage/{id}.json"))?;
     let value: Value = serde_json::from_str(&raw).map_err(|_| "Invalid usage file")?;
-    decode(&value).ok_or_else(|| "No valid limits in usage file".into())
+    let mut usage = decode(&value).ok_or("No valid limits in usage file")?;
+    let modified_at = || file.metadata().ok()?.modified().ok()?
+        .duration_since(std::time::UNIX_EPOCH).ok().map(|elapsed| elapsed.as_secs() as i64);
+    usage.sampled_at = file_sample_time(&value).or_else(modified_at);
+    Ok(usage)
 }

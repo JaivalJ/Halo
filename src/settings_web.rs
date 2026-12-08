@@ -246,6 +246,7 @@ fn setup_state() -> Value {
     }).collect();
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
+        "extension_id": crate::native_host::EXTENSION_ID,
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "api": api,
     })

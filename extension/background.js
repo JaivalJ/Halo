@@ -19,6 +19,16 @@ function checkHaloConnection() {
 
 chrome.runtime.onInstalled?.addListener(checkHaloConnection);
 chrome.runtime.onStartup?.addListener(checkHaloConnection);
+
+// The local settings page asks only whether this profile has the extension.
+chrome.runtime.onMessageExternal.addListener((msg, sender, respond) => {
+  if (msg?.type !== "halo-settings-check" || sender.frameId !== 0 || !sender.url) return;
+  const page = new URL(sender.url);
+  if (page.protocol !== "http:" || page.hostname !== "127.0.0.1" || !page.port
+      || page.origin !== sender.origin || !/^\/[0-9a-f]{32}\/$/.test(page.pathname)) return;
+  respond({ installed: true });
+});
+
 // Chrome wakes this worker only when a message arrives and puts it back to sleep right after.
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg) return;

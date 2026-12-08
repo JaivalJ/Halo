@@ -55,6 +55,12 @@ pub struct Status {
     pub done: Vec<activity::Item>,
 }
 
+impl Status {
+    fn reading_is_stale(&self, now: i64) -> bool {
+        self.updated_at.is_some_and(|at| now.saturating_sub(at) >= 24 * 60 * 60)
+    }
+}
+
 static STATE: Mutex<Vec<Status>> = Mutex::new(Vec::new());
 static PREFS: LazyLock<Mutex<Preferences>> = LazyLock::new(|| Mutex::new(Preferences::load()));
 static PILL_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -389,7 +395,7 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                     expired
                 };
-                if expired {
+                if expired || !USER_HIDDEN.get() {
                     render_pill();
                 }
                 if !USER_HIDDEN.get() && IsWindowVisible(hwnd) == 0 {
@@ -812,33 +818,28 @@ fn apply_usage(
         Ok(usage) => {
             if browser_only && status.id == "codex" && source == Source::Automatic
                 && !status.from_browser && status.updated_at.is_some() && status.error.is_none()
+                && !status.reading_is_stale(now)
             {
                 return false;
             }
-            let notice = usage.browser_notice(now);
-            if status.id == "claude" && source == Source::Automatic && notice.is_none()
-                && !status.from_browser
+            let from_browser = usage.sampled_at.is_some() && source != Source::File;
+            if from_browser && source == Source::Automatic
                 && status.updated_at.zip(usage.sampled_at).is_some_and(|(current, cached)| current > cached)
-                && !providers::claude::current_browser_reading(&usage, now)
             {
-                return false;
-            }
-            if notice.is_some() && status.updated_at.zip(usage.sampled_at).is_some_and(|(current, cached)| current > cached) {
-                // The older fallback must never replace the newer reading. A full
-                // fetch can still flag it when the primary source stops updating.
-                if browser_only || status.error == notice { return false; }
-                status.error = notice;
+                // An older browser fallback must not replace a newer CLI reading.
+                let notice = "Waiting for a newer Chrome reading";
+                if browser_only || status.error.as_deref() == Some(notice) { return false; }
+                status.error = Some(notice.into());
                 return true;
             }
-            let from_browser = usage.sampled_at.is_some();
             let open_only = usage.limits.is_empty();
             let updated_at = (!open_only).then_some(usage.sampled_at.unwrap_or(now));
             if (status.from_browser, status.updated_at, status.open_only, &status.error, &status.plan, &status.limits)
-                == (from_browser, updated_at, open_only, &notice, &usage.plan, &usage.limits)
+                == (from_browser, updated_at, open_only, &None, &usage.plan, &usage.limits)
             {
                 return false;
             }
-            status.error = notice;
+            status.error = None;
             status.plan = usage.plan;
             status.limits = usage.limits;
             status.open_only = open_only;
@@ -1080,15 +1081,28 @@ mod refresh_tests {
     }
 
     #[test]
-    fn a_cached_reading_is_shown_on_startup_and_a_fresh_sample_clears_the_notice() {
+    fn browser_readings_keep_their_age_and_go_stale_after_a_day() {
         let mut status = loading("claude");
         let sample = |at, used| Usage {
             plan: None, limits: vec![Limit::percent("Session", used, None)], sampled_at: Some(at),
         };
         assert!(apply_usage(&mut status, Source::Automatic, false, Ok(sample(6000, 90.0)), 10_000));
-        assert!(status.error.is_some());
+        assert_eq!(status.updated_at, Some(6000));
+        assert!(!status.reading_is_stale(6000 + 86_399));
+        assert!(status.reading_is_stale(6000 + 86_400));
         assert!(apply_usage(&mut status, Source::Automatic, true, Ok(sample(10_001, 20.0)), 10_001));
         assert!(status.error.is_none());
         assert_eq!(status.updated_at, Some(10_001));
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_old_sample_time_and_its_colors_for_a_day() {
+        let mut status = loading("codex");
+        let reading = Usage::new(None, vec![Limit::percent("Weekly", 25.0, None)]);
+        assert!(apply_usage(&mut status, Source::Automatic, false, Ok(reading), 10_000));
+        assert!(apply_usage(&mut status, Source::Automatic, false, Err("Offline".into()), 10_200));
+        assert_eq!(status.error.as_deref(), Some("Offline"));
+        assert_eq!(status.updated_at, Some(10_000));
+        assert!(!status.reading_is_stale(10_200));
     }
 }

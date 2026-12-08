@@ -230,12 +230,15 @@ async function main() {
   assert.deepEqual(usageTab.messages, [{ type: "gemini-usage", usage }]);
 
   let listener;
+  let externalListener;
   let installed;
   let startup;
   const nativeMessages = [];
   vm.runInNewContext(source("background.js"), {
+    URL,
     chrome: { runtime: {
       onMessage: { addListener: fn => { listener = fn; } },
+      onMessageExternal: { addListener: fn => { externalListener = fn; } },
       onInstalled: { addListener: fn => { installed = fn; } },
       onStartup: { addListener: fn => { startup = fn; } },
       getManifest: () => JSON.parse(source("manifest.json")),
@@ -252,6 +255,19 @@ async function main() {
     assert.equal(message.action, "connection-check");
     assert.equal(message.version, JSON.parse(source("manifest.json")).version);
   }
+  const settingsOrigin = "http://127.0.0.1:31678";
+  const settingsPage = settingsOrigin + "/0123456789abcdef0123456789abcdef/";
+  let presence;
+  const detect = (sender, type = "halo-settings-check") => {
+    externalListener({ type }, sender, response => { presence = response; });
+  };
+  detect({ url: settingsPage, origin: settingsOrigin, frameId: 1 });
+  detect({ url: settingsOrigin + "/", origin: settingsOrigin, frameId: 0 });
+  detect({ url: settingsPage, origin: "https://elsewhere.example", frameId: 0 });
+  detect({ url: settingsPage, origin: settingsOrigin, frameId: 0 }, "web-usage");
+  assert.equal(presence, undefined);
+  detect({ url: settingsPage, origin: settingsOrigin, frameId: 0 });
+  assert.equal(presence.installed, true);
   listener(messages[0], { origin, frameId: 1 });
   listener(messages[0], { origin: "https://muse.ai", frameId: 0 });
   assert.equal(nativeMessages.length, 0);

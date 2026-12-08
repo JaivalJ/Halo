@@ -19,6 +19,8 @@ let saving = false;
 let view;
 let setup;
 let setupApp = "";
+let extensionState = "checking";
+let probingExtension = false;
 let expanded;
 let editing;
 
@@ -397,6 +399,28 @@ function lastBrowserSignal() {
   return Math.max(setup.checked_at ?? 0, ...Object.values(setup.readings).map(reading => reading.sampled_at ?? 0));
 }
 
+async function checkCurrentChromeProfile() {
+  if (view !== "setup" || !setup.readings[setupApp] || probingExtension) return;
+  probingExtension = true;
+  const runtime = globalThis.chrome?.runtime;
+  const isChrome = /Chrome\//.test(navigator.userAgent) && !/(Edg|OPR)\//.test(navigator.userAgent);
+  const installed = typeof runtime?.sendMessage === "function" && await new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), 2000);
+    try {
+      runtime.sendMessage(setup.extension_id, { type: "halo-settings-check" }, reply => {
+        clearTimeout(timer);
+        resolve(!runtime.lastError && reply?.installed === true);
+      });
+    } catch {
+      clearTimeout(timer);
+      resolve(false);
+    }
+  });
+  extensionState = installed ? "installed" : isChrome ? "missing" : "other-browser";
+  probingExtension = false;
+  if (view === "setup") renderSetup();
+}
+
 function renderInstructions() {
   const select = $("setup-app");
   select.replaceChildren(new Option("Choose an app…", ""));
@@ -428,12 +452,20 @@ function renderInstructions() {
       ? "Use your Perplexity account in Chrome to read the limits available on its website. You can keep working in Comet or the desktop app."
       : "Sign in to " + app.name + " in Chrome. The Halo extension reads usage from that page and sends it to your widget.";
     const card = connectionCard("Use Chrome", description);
+    const heading = make("div", "chrome-method-heading");
+    const title = card.firstElementChild;
+    title.replaceWith(heading);
+    const extensionWarning = make("span", "chrome-profile-warning");
+    extensionWarning.id = "chrome-profile-warning";
+    extensionWarning.setAttribute("role", "status");
+    heading.append(title, extensionWarning);
     const prerequisite = make("div", "chrome-prerequisite");
     prerequisite.id = "chrome-prerequisite";
     prerequisite.append(make("p", "hint", "First, install the Halo extension in the Chrome profile you use to sign in."),
       button("secondary", "Show extension install steps", () => {
         extension.open = true;
-        extension.querySelector("summary").focus();
+        extension.querySelector("summary").focus({ preventScroll: true });
+        extension.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
       }));
     const state = make("p", "reading-note");
     state.id = "browser-reading";
@@ -457,7 +489,7 @@ function renderInstructions() {
     card.append(prerequisite, state, actions, address);
     box.append(card);
     extension.hidden = false;
-    extension.open = lastBrowserSignal() === 0;
+    extension.open = extensionState !== "installed";
   }
 
   const cli = setup.cli[app.id];
@@ -583,11 +615,23 @@ function renderSetup() {
   const connection = lastReading(setup.checked_at);
   const browserSample = lastReading(lastBrowserSignal());
   $("connection-status").textContent = connection
-    ? "Halo last heard from the extension on " + connection + "."
+    ? "Halo last heard from the extension on this PC at " + connection + "."
     : browserSample ? "Halo last received browser usage on " + browserSample + "."
       : "Halo is waiting for the first signal from the Chrome extension.";
   const prerequisite = $("chrome-prerequisite");
-  if (prerequisite) prerequisite.hidden = lastBrowserSignal() > 0;
+  const warning = $("chrome-profile-warning");
+  if (warning) {
+    const warnings = {
+      checking: "Checking this browser profile…",
+      missing: "Halo extension not detected in this Chrome profile",
+      "other-browser": "Open these settings in Chrome to check the extension",
+    };
+    warning.textContent = warnings[extensionState] ?? "";
+    warning.hidden = extensionState === "installed";
+    const showInstructions = extensionState === "missing" || extensionState === "other-browser";
+    prerequisite.hidden = !showInstructions;
+    if (showInstructions) $("setup-chrome").open = true;
+  }
   $("extension-folder").value = setup.extension_folder ?? "";
   $("copy-folder").disabled = !setup.extension_present;
   $("extension-missing").hidden = setup.extension_present;
@@ -596,7 +640,7 @@ function renderSetup() {
     const sampled = setup.readings[setupApp]?.sampled_at;
     const time = lastReading(sampled);
     browser.textContent = time ? "Last reading from Chrome " + time : "Waiting for the first reading from Chrome.";
-    browser.dataset.recent = String(Boolean(time && Date.now() / 1000 - sampled < 3600));
+    browser.dataset.recent = String(Boolean(time && Date.now() / 1000 - sampled < 86400));
   }
   const cli = $("cli-reading");
   if (cli) {
@@ -616,6 +660,7 @@ function renderSetup() {
 
 let checkingConnection = false;
 async function checkConnection(refresh = false) {
+  void checkCurrentChromeProfile();
   if (checkingConnection) return;
   checkingConnection = true;
   try {
@@ -627,6 +672,8 @@ async function checkConnection(refresh = false) {
     checkingConnection = false;
   }
 }
+
+window.addEventListener("focus", () => { void checkCurrentChromeProfile(); });
 
 async function connectApp(app, method, key, accountId, reading) {
   if (saving) return false;
