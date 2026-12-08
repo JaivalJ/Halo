@@ -80,11 +80,17 @@ async function testServer() {
   assert.equal(new Set(fresh.catalog.map(app => app.id)).size, fresh.catalog.length);
   assert.equal(typeof fresh.startup, "boolean");
   assert.equal(fs.existsSync(prefsFile), false);
-  for (const file of ["", "settings.css", "settings.js", "halo.png", ...fresh.catalog.map(app => "logos/" + app.id + ".png")]) {
+  const largestLogoIndex = Math.max(...fresh.catalog.map(app => app.logo));
+  assert.ok(fresh.catalog.every(app => Number.isInteger(app.logo) && app.logo >= 0));
+  for (const file of ["", "settings.css", "settings.js", "halo.png", "brands.png"]) {
     const response = await request(file);
     assert.equal(response.status, 200, file);
     if (file.endsWith(".png")) assert.equal(response.headers.get("content-type"), "image/png", file);
-    await response.arrayBuffer();
+    const body = Buffer.from(await response.arrayBuffer());
+    if (file === "brands.png") {
+      assert.equal(body.readUInt32BE(16), (largestLogoIndex + 1) * 32);
+      assert.equal(body.readUInt32BE(20), 32);
+    }
   }
   assert.equal((await request("api/ping")).status, 204);
   assert.equal((await request("/api/state")).status, 404);
@@ -137,7 +143,7 @@ async function testServer() {
   for (const file of ["preferences.json", "providers.json", "chrome-connection.json", "gemini.json"]) {
     fs.unlinkSync(path.join(halo, file));
   }
-  console.log("Packaged Settings server, 36 logos, setup handshake, updates, conflicts, and migration passed.");
+  console.log("Packaged Settings server, brand sheet, setup handshake, updates, conflicts, and migration passed.");
 }
 
 async function testBrowser(modulePath) {
@@ -205,6 +211,31 @@ async function testBrowser(modulePath) {
     if (shot) await page.screenshot({ path: shot });
 
     await nav("App library");
+    await page.getByText("Chat shortcut · local file available", { exact: true }).waitFor();
+    await page.getByText("Tracks usage · CLI or Chrome", { exact: true }).waitFor();
+    const logos = await page.locator("#app-list .brand-art").evaluateAll(async nodes => {
+      const sheet = new Image();
+      sheet.src = new URL("brands.png", location.href).href;
+      await sheet.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 32;
+      canvas.height = 32;
+      const context = canvas.getContext("2d");
+      return nodes.map(node => {
+        context.clearRect(0, 0, 32, 32);
+        const index = -Number(node.style.getPropertyValue("--brand-index"));
+        context.drawImage(sheet, index * 32, 0, 32, 32, 0, 0, 32, 32);
+        const art = context.getImageData(0, 0, 32, 32).data;
+        return getComputedStyle(node).backgroundImage.includes("brands.png") &&
+          art.some((channel, offset) => offset % 4 === 3 && channel > 125);
+      });
+    });
+    assert.deepEqual(logos, Array(36).fill(true));
+    await click("Connect Codex");
+    assert.equal(await page.getByLabel("App to connect").inputValue(), "codex");
+    await page.getByText(/uses your ChatGPT account/).waitFor();
+    await page.getByText(/Open codex in your terminal/).waitFor();
+    await nav("App library");
     const search = page.getByRole("searchbox", { name: "Find an app" });
     await search.fill("cursor");
     assert.equal(await toggle("Cursor").isChecked(), false);
@@ -213,10 +244,16 @@ async function testBrowser(modulePath) {
     await search.fill("QzX nonexistent");
     await page.getByText("No apps match your search.").waitFor();
     await search.fill("deepseek");
+    await click("Connect DeepSeek API");
+    await page.getByText(/save it as DEEPSEEK_API_KEY/).waitFor();
+    assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
+    await click("Add to widget");
+    await page.getByText(/Save your widget changes before syncing/).waitFor();
+    await nav("App library");
     await option("DeepSeek API");
     await page.getByLabel("Usage source").selectOption("api");
-    await page.getByText(/DEEPSEEK_API_KEY/).waitFor();
-    await toggle("DeepSeek API").check();
+    await page.getByText(/Uses DEEPSEEK_API_KEY/).waitFor();
+    assert.equal(await toggle("DeepSeek API").isChecked(), true);
     await click("Add custom app");
     await page.getByLabel("App name").fill("Research lab");
     await page.getByLabel("Website", { exact: true }).fill("file:///C:/example.html");
@@ -249,7 +286,7 @@ async function testBrowser(modulePath) {
     await otherPage.close();
 
     await page.setViewportSize({ width: 360, height: 800 });
-    for (const section of ["Widget", "App library", "Setup"]) {
+    for (const section of ["Widget", "App library", "Connect apps"]) {
       await nav(section);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, section);
     }

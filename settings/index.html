@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Halo Settings</title>
   <link rel="icon" href="halo.png">
+  <link rel="preload" href="brands.png" as="image">
   <link rel="stylesheet" href="settings.css">
   <script src="settings.js" defer></script>
 </head>
@@ -21,7 +22,7 @@
       <nav class="navigation" aria-label="Settings sections">
         <button type="button" data-view="widget">Widget</button>
         <button type="button" data-view="library">App library</button>
-        <button type="button" data-view="setup">Setup</button>
+        <button type="button" data-view="setup">Connect apps</button>
       </nav>
       <section id="view-widget" hidden>
         <div class="intro">
@@ -78,7 +79,7 @@
       <section id="view-library" class="library" hidden>
         <div class="intro">
           <h1 tabindex="-1">App library</h1>
-          <p>Turn on the apps you want to see, then choose how each one behaves.</p>
+          <p>Turn on an app to add it to your widget. Use Connect for account setup.</p>
         </div>
         <div class="browse">
           <label class="search-label"><span class="sr-only">Find an app</span><input id="search" type="search" placeholder="Find an app" autocomplete="off"></label>
@@ -89,8 +90,14 @@
       <section id="view-setup" class="setup" hidden>
         <div class="intro">
           <h1 tabindex="-1">Connect your apps</h1>
-          <p>Halo reads usage from supported signed-in Chrome tabs, local tools, or API keys, depending on the app.</p>
+          <p>Choose an app for instructions. Halo uses your existing account where usage tracking is available.</p>
         </div>
+        <section class="app-connection" aria-labelledby="app-connection-title">
+          <h2 id="app-connection-title">Choose an app</h2>
+          <label class="field"><span class="sr-only">App to connect</span><select id="setup-app"></select></label>
+          <div id="app-instructions"></div>
+        </section>
+        <section id="setup-chrome" aria-label="Chrome setup">
         <div class="connection-panel">
           <div><h2>Chrome connection</h2><p id="connection-status" role="status"></p></div>
           <button id="check-connection" type="button" class="secondary">Check again</button>
@@ -113,7 +120,7 @@
             <div id="provider-readings"></div>
           </li>
         </ol>
-        <p class="hint">For CLI, API key, and local file setup, open the app’s Options in the App library.</p>
+        </section>
         <button type="button" class="secondary" data-view="library">Go to App library</button>
       </section>
     </div>

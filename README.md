@@ -5,8 +5,8 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 ## Install
 
 1. Download the Windows ZIP from [GitHub Releases](https://github.com/JaivalJ/Halo/releases/latest) and choose **Extract All**. Keep the `extension` folder next to `Halo.exe`.
-2. Open `Halo.exe`. On a fresh install, Halo opens **Setup** in your default browser. Use **App library** to choose your apps, then **Save changes**.
-3. For browser usage, follow **Setup** in Chrome. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Open the usage page in that Chrome profile, sign in, and refresh it. **Check again** shows Halo’s last connection and recent readings for browser-tracked apps.
+2. Open `Halo.exe`. On a fresh install, Halo opens **Connect apps** in your default browser. You can also find your app in the **App library** and click **Connect** to see its instructions. Add the app to your widget and click **Save changes** before syncing.
+3. For browser usage, use the Chrome instructions under **Connect apps**. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Open the usage page in that Chrome profile, sign in, and refresh it. **Check again** shows Halo’s last connection and recent readings for browser-tracked apps.
 
 When upgrading, quit Halo before replacing the app files. To update an existing Chrome extension, open the Extensions page and press **Reload** on Halo after replacing its files. Then refresh the provider tabs. Your Halo settings carry over when you open the new version.
 
@@ -17,7 +17,7 @@ When upgrading, quit Halo before replacing the app files. To update an existing 
 Right-click the widget and choose **Settings**. Halo opens the settings page in your default browser. It runs on your PC and stops serving the page after two minutes without requests. The desktop widget has no embedded browser.
 
 - **Widget** shows the current order and a preview. Use the up and down arrows next to an app to reorder it.
-- **App library** lets you search for and turn on apps. Newly enabled apps appear at the end of the widget. Every built-in app has its brand logo.
+- **App library** lets you search for and turn on apps. Each entry shows whether usage comes from Chrome, a CLI account, an API key, or a local file. Newly enabled apps appear at the end of the widget.
 - **Display** controls the vertical, horizontal, or compact layout, the hover card, and which usage limit the pill highlights.
 - Each app’s **Options** include its **Usage source**, **Click action**, and **Accent color**. The color applies to the widget’s usage accents and leaves the logo artwork intact. **Use default** restores the app’s standard color.
 - **Usage source** can use a local CLI account, signed-in Chrome tab, API key, local usage file, or shortcut mode, depending on the app. **Click action** can open the browser, desktop app, or CLI. Automatic can jump back to a finished Claude Code or Codex session when its hook is configured.
@@ -73,7 +73,7 @@ Halo stores preferences and quota readings under `%APPDATA%\Halo`. Browser adapt
 
 The widget keeps browser launches, API polling, and the temporary settings server in separate processes that exit when their work finishes. Browser updates refresh local readings without repeating API requests.
 
-Build with stable Rust on Windows using `cargo build --release --locked`. To keep build files out of a synced checkout, set `CARGO_TARGET_DIR` before building. `tools/package.ps1` builds a portable ZIP with Halo and the companion extension. `cargo test --locked` and the Node fixtures in `tests` cover the settings, layouts, and browser-to-app data. After changing a logo PNG, run `python tools/make-brand-pixels.py` with Pillow installed to regenerate the widget’s logo pixels.
+Build with stable Rust on Windows using `cargo build --release --locked`. To keep build files out of a synced checkout, set `CARGO_TARGET_DIR` before building. `tools/package.ps1` builds a portable ZIP with Halo and the companion extension. `cargo test --locked` and the Node fixtures in `tests` cover the settings, layouts, and browser-to-app data. After changing a logo PNG, run `python tools/make-brand-pixels.py` with Pillow installed to regenerate the desktop and Settings logos.
 
 Protocol references for the browser adapters include the [Cursor current-period response](https://github.com/stablyai/orca/issues/31803) and [provider usage endpoint notes](https://github.com/finch-technology-enterprise/ai-usage-monitor-chrome#how-it-works). Gemini’s account windows are described in [Gemini Apps Help](https://support.google.com/gemini/answer/16275805).
 

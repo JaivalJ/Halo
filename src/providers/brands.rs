@@ -50,17 +50,13 @@ struct NativePixels([u8; BRAND_BYTES * BRANDS.len()]);
 
 static NATIVE: NativePixels = NativePixels(*include_bytes!("../../assets/brand-pixels.bin"));
 
-fn entry(id: &str) -> Option<usize> {
+pub fn index(id: &str) -> Option<usize> {
     let id = if id == "deepseek-api" { "deepseek" } else { id };
     BRANDS.iter().position(|(brand, _)| *brand == id)
 }
 
-pub fn logo(id: &str) -> Option<&'static [u8]> {
-    entry(id).map(|index| BRANDS[index].1)
-}
-
 pub fn icon(id: &str) -> Icon {
-    entry(id).map_or(Icon::Letter('•'), |index| {
+    index(id).map_or(Icon::Letter('•'), |index| {
         Icon::Image(&NATIVE.0[index * BRAND_BYTES..(index + 1) * BRAND_BYTES])
     })
 }
@@ -106,7 +102,8 @@ mod tests {
     #[test]
     fn every_built_in_has_a_png_logo() {
         for provider in super::super::all() {
-            let bytes = super::logo(provider.id()).unwrap_or_else(|| panic!("No logo for {}", provider.id()));
+            let index = super::index(provider.id()).unwrap_or_else(|| panic!("No logo for {}", provider.id()));
+            let bytes = super::BRANDS[index].1;
             assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "Invalid logo for {}", provider.id());
         }
     }

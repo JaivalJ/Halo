@@ -18,6 +18,7 @@ let dirty = false;
 let saving = false;
 let view;
 let setup;
+let setupApp = "";
 let expanded;
 let editing;
 
@@ -63,10 +64,8 @@ function logo(app) {
   if (app.group === "Custom") {
     icon.textContent = app.name.charAt(0).toUpperCase();
   } else {
-    const image = document.createElement("img");
-    image.src = "logos/" + app.id + ".png";
-    image.alt = "";
-    image.loading = "lazy";
+    const image = make("span", "brand-art");
+    image.style.setProperty("--brand-index", -app.logo);
     icon.append(image);
   }
   return icon;
@@ -148,7 +147,7 @@ function providerOptions(app, dot) {
     field("Usage source", app.sources, sourceLabels, source, value => {
       settingsFor(app.id).source = value;
       describeSource(value);
-      dot.closest(".app-row").querySelector(".app-source").textContent = sourceLabels[value];
+      if (view === "widget") dot.closest(".app-row").querySelector(".app-source").textContent = sourceLabels[value];
     }),
     field("Click action", actions, clickLabels, setting.click ?? "automatic", value => { settingsFor(app.id).click = value; }),
     sourceNote,
@@ -195,6 +194,9 @@ function providerOptions(app, dot) {
       }),
     );
     row.append(buttons);
+  }
+  if (view === "widget" || !app.sources.includes("automatic")) {
+    row.append(button("secondary connect-option", "Connection instructions", () => openConnection(app.id)));
   }
   return row;
 }
@@ -245,8 +247,16 @@ function providerRow(app, index) {
   if (expanded === app.id) options.setAttribute("aria-controls", "options-" + app.id);
   const label = make("div", "app-label");
   const source = selectedSource(app);
-  label.append(make("span", "app-name", app.name), make("span", "app-source", sourceLabels[source]));
-  row.append(logo(app), label, dot, options);
+  label.append(make("span", "app-name", app.name), make("span", "app-source",
+    view === "library" ? availability(app) : sourceLabels[source]));
+  row.append(logo(app), label, dot);
+  if (view === "library") {
+    const connect = button("app-open setup-open", "Connect", () => openConnection(app.id));
+    connect.setAttribute("aria-label", "Connect " + app.name);
+    if (app.sources.some(mode => ["local", "browser", "api"].includes(mode))) row.append(connect);
+    else row.append(make("span", "connect-spacer"));
+  }
+  row.append(options);
   if (Number.isInteger(index)) {
     const order = make("div", "order-buttons");
     for (const [distance, symbol, direction, boundary] of [
@@ -265,6 +275,15 @@ function providerRow(app, index) {
   item.append(row);
   if (expanded === app.id) item.append(providerOptions(app, dot));
   return item;
+}
+
+function availability(app) {
+  if (app.id === "codex") return "Tracks usage · CLI or Chrome";
+  if (app.id === "chatgpt") return "Chat shortcut · local file available";
+  if (app.sources.includes("local")) return "Usage via CLI or Chrome";
+  if (app.sources.includes("browser")) return "Usage via Chrome";
+  if (app.sources.includes("api")) return "Usage via API key";
+  return "Shortcut · local file available";
 }
 
 function renderApps() {
@@ -304,6 +323,76 @@ function lastReading(seconds) {
   return new Date(seconds * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
 }
 
+function openConnection(id) {
+  setupApp = id;
+  switchView("setup");
+}
+
+function renderInstructions() {
+  const select = $("setup-app");
+  select.replaceChildren(new Option("Choose an app…", ""));
+  const entries = [...catalog, ...choicesForCustom()];
+  for (const group of catalogGroups) {
+    const options = entries.filter(app => app.group === group);
+    if (!options.length) continue;
+    const section = document.createElement("optgroup");
+    section.label = group;
+    for (const app of options) section.append(new Option(app.name, app.id));
+    select.append(section);
+  }
+  const app = entries.find(item => item.id === setupApp);
+  select.value = app?.id ?? "";
+  const box = $("app-instructions");
+  box.replaceChildren();
+  $("setup-chrome").hidden = Boolean(app && !app.sources.includes("browser"));
+  if (!app) {
+    box.append(make("p", "hint", "Browser usage starts with the Chrome extension below. Choose an app for its other connection options."));
+    return;
+  }
+  const shown = prefs.visible.includes(app.id);
+  if (!shown) {
+    const add = button("primary", "Add to widget", () => {
+      prefs.visible.push(app.id);
+      changed();
+      updatePreview();
+      renderInstructions();
+      renderSetup();
+      $("setup-app").focus();
+    });
+    const enable = make("div", "connection-enable");
+    enable.append(make("p", "hint", "Add " + app.name + " to the widget and save before connecting usage."), add);
+    box.append(enable);
+  } else if (dirty) {
+    box.append(make("p", "hint", "Save your widget changes before syncing usage."));
+  }
+  const source = selectedSource(app);
+  if (shown && app.sources.includes("automatic") && source !== "automatic") {
+    box.append(make("p", "hint", "The widget currently uses " + sourceLabels[source].toLowerCase() + " for this app."));
+  }
+  if (app.id === "codex") {
+    box.append(make("p", "hint", "Codex uses your ChatGPT account to show the usage windows OpenAI reports. If ChatGPT and Codex share an allowance on your plan, those windows can cover both."));
+  } else if (app.id === "chatgpt") {
+    box.append(make("p", "hint", "This tile opens regular ChatGPT. Use the Codex tile to see the usage windows Halo reads from your ChatGPT account."));
+  }
+  const paths = make("ul", "connection-paths");
+  if (app.sources.includes("browser")) {
+    paths.append(make("li", "", "Chrome. Load Halo’s extension below, sign in, and open " + app.name + " using the link in step 3. In Options, choose Automatic or Signed-in Chrome tab."));
+  }
+  if (app.sources.includes("local")) {
+    paths.append(make("li", "", "CLI. Open " + app.command + " in your terminal and sign in with your account. In Halo’s Options, choose Local CLI account or Automatic."));
+  }
+  if (app.api_key) {
+    paths.append(make("li", "", "API key. Create a key with " + app.name + ". In Windows, open Edit environment variables for your account and save it as " + app.api_key + ". Restart Halo and select API key in Options."));
+  }
+  if (!app.sources.includes("automatic")) {
+    paths.append(make("li", "", "Shortcut. Halo opens the app from your widget. You can supply your own usage reading as a local file."));
+  }
+  const file = make("li", "", "Local file. Choose Local usage file in Options and save your reading to ");
+  file.append(make("code", "", "%APPDATA%\\Halo\\usage\\" + app.id + ".json"), ".");
+  paths.append(file);
+  box.append(paths);
+}
+
 function renderSetup() {
   const connection = lastReading(setup.checked_at);
   $("connection-status").textContent = connection
@@ -314,10 +403,10 @@ function renderSetup() {
   $("extension-missing").hidden = setup.extension_present;
   const list = $("provider-readings");
   list.replaceChildren();
-  for (const id of prefs.visible) {
+  for (const id of setupApp ? [setupApp] : prefs.visible) {
     const reading = setup.readings[id];
     const mode = prefs.providers[id]?.source ?? "automatic";
-    if (!reading || !["automatic", "browser"].includes(mode)) continue;
+    if (!reading || (!setupApp && !["automatic", "browser"].includes(mode))) continue;
     const app = catalog.find(entry => entry.id === id);
     const row = make("div", "reading-row");
     const site = make("a", "provider-link", "Open " + app.name);
@@ -359,6 +448,7 @@ function switchView(next, focus = true) {
     else tab.removeAttribute("aria-current");
   }
   if (view === "setup") {
+    renderInstructions();
     renderSetup();
     void checkConnection();
   } else {
@@ -438,7 +528,12 @@ async function save() {
     $("discard").hidden = true;
     status("Saved to Halo");
     updatePreview();
-    if (view !== "setup") renderApps();
+    if (view === "setup") {
+      renderInstructions();
+      renderSetup();
+    } else {
+      renderApps();
+    }
   } catch (error) {
     status(error instanceof TypeError ? "Open Settings again from Halo to reconnect." : error.message, true);
   } finally {
@@ -520,6 +615,12 @@ $("topmost").addEventListener("change", event => {
   changed();
 });
 $("check-connection").addEventListener("click", checkConnection);
+$("setup-app").addEventListener("change", event => {
+  setupApp = event.target.value;
+  renderInstructions();
+  renderSetup();
+  $("setup-app").focus();
+});
 $("discard").addEventListener("click", () => load(true));
 $("add-custom").addEventListener("click", () => openCustom());
 $("cancel-custom").addEventListener("click", () => $("custom-dialog").close());

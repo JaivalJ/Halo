@@ -26,6 +26,10 @@ jobs:
           $zip = Get-ChildItem dist/Halo-*-windows-x64.zip | Select-Object -First 1
           $extracted = Join-Path $env:RUNNER_TEMP 'halo-portable'
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extracted
+          $browserTests = Join-Path $env:RUNNER_TEMP 'halo-browser-tests'
+          npm install --prefix $browserTests --no-audit --no-fund --ignore-scripts playwright-core@1.65.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HALO_PLAYWRIGHT = Join-Path $browserTests 'node_modules/playwright-core'
           node tests/settings.cjs (Join-Path $extracted "$($zip.BaseName)/Halo.exe")
       - uses: actions/upload-artifact@v7
         with:

@@ -136,16 +136,13 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str) -> io::Result<bool> {
         "settings.css" => respond(&mut stream, "200 OK", "text/css; charset=utf-8", include_bytes!("../settings/settings.css"))?,
         "settings.js" => respond(&mut stream, "200 OK", "text/javascript; charset=utf-8", include_bytes!("../settings/settings.js"))?,
         "halo.png" => respond(&mut stream, "200 OK", "image/png", include_bytes!("../assets/halo.png"))?,
+        "brands.png" => respond(&mut stream, "200 OK", "image/png", include_bytes!("../assets/settings-brands.png"))?,
         "api/state" => json_response(&mut stream, "200 OK", &state())?,
         "api/setup" => json_response(&mut stream, "200 OK", &setup_state())?,
         "api/ping" => respond(&mut stream, "204 No Content", "text/plain", b"")?,
         _ => {
-            if let Some(logo) = route.strip_prefix("logos/").and_then(|name| name.strip_suffix(".png")).and_then(providers::brands::logo) {
-                respond(&mut stream, "200 OK", "image/png", logo)?;
-            } else {
-                respond(&mut stream, "404 Not Found", "text/plain", b"Settings page not found")?;
-                return Ok(false);
-            }
+            respond(&mut stream, "404 Not Found", "text/plain", b"Settings page not found")?;
+            return Ok(false);
         }
     }
     Ok(true)
@@ -180,6 +177,7 @@ fn state() -> Value {
         json!({
             "id": p.id(), "name": p.name(), "group": catalog::group(p.id()),
             "color": preferences::color_hex(p.color()), "sources": sources,
+            "logo": providers::brands::index(p.id()), "command": catalog::command(p.id()),
             "api_key": providers::accounts::key_name(p.id()),
             "desktop": p.open().app_id.is_some(), "cli": catalog::command(p.id()).is_some(),
         })

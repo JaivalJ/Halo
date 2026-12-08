@@ -66,7 +66,6 @@ h1 { font-size: clamp(2.6rem, 6vw, 4.1rem); font-weight: 730; line-height: 1; le
 .preview-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 76px; }
 .preview-ring { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; border: 2px solid var(--app-color); flex: 0 0 auto; }
 .preview-ring .logo { width: 18px; height: 18px; border-radius: 50%; }
-.preview-ring .logo img { width: 13px; height: 13px; }
 .preview-empty { font-size: .77rem; padding: 5px 9px; }
 
 fieldset { margin: 0; border: 0; min-width: 0; }
@@ -91,10 +90,17 @@ select, input[type="search"], #custom-form input { min-height: 37px; padding: 6p
 .section-title { font-size: .82rem; font-weight: 700; color: #505774; padding: 15px 0 7px; }
 .group { border: 1px solid var(--line); border-radius: 11px; background: #fff; }
 .app + .app { border-top: 1px solid #e6e7f0; }
-.app-row { display: grid; grid-template-columns: 36px minmax(0,1fr) auto auto auto; gap: 11px; align-items: center; min-height: 61px; padding: 7px 12px; }
+.app-row { display: grid; grid-template-columns: 36px minmax(0,1fr) auto auto auto auto; gap: 11px; align-items: center; min-height: 61px; padding: 7px 12px; }
 .widget-group .app-row { grid-template-columns: 36px minmax(0,1fr) auto auto auto auto; }
 .logo { width: 34px; height: 34px; display: grid; place-items: center; overflow: hidden; border-radius: 9px; flex: 0 0 auto; background: #f2f3f9; font-size: .85rem; font-weight: 750; color: #333953; }
-.logo img { width: 23px; height: 23px; object-fit: contain; }
+.brand-art {
+  --logo-size: 24px;
+  width: var(--logo-size); height: var(--logo-size);
+  background: url("brands.png") no-repeat;
+  background-size: auto var(--logo-size);
+  background-position: calc(var(--logo-size) * var(--brand-index)) 0;
+}
+.preview-ring .brand-art { --logo-size: 13px; }
 .app-name { font-size: .93rem; font-weight: 650; overflow-wrap: anywhere; }
 .app-label { display: grid; }
 .app-source { color: var(--secondary); font-size: .73rem; overflow-wrap: anywhere; }
@@ -103,6 +109,8 @@ select, input[type="search"], #custom-form input { min-height: 37px; padding: 6p
 .icon-button:hover:enabled { background: #e7e8f7; }
 .app-open { background: transparent; color: var(--secondary); padding: 6px; border-radius: 6px; font-size: .79rem; }
 .app-open:hover, .app-open[aria-expanded="true"] { background: #eff0fb; color: #282e83; }
+.setup-open { color: #333990; font-weight: 700; }
+.connect-option { align-self: end; justify-self: start; margin: 8px 0; }
 .color-dot { width: 13px; height: 13px; border: 1px solid #34384d30; border-radius: 50%; background: var(--app-color); }
 .switch { width: 36px; height: 21px; position: relative; appearance: none; margin: 0; border-radius: 20px; background: #c2c6d7; border: 1px solid #a7aec5; }
 .switch::before { content: ""; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; }
@@ -119,6 +127,13 @@ select, input[type="search"], #custom-form input { min-height: 37px; padding: 6p
 .remove { color: #a32134; }
 .empty { padding: 18px 0; color: var(--secondary); }
 
+.app-connection { padding: 16px 20px; margin-bottom: 18px; background: #fff; border: 1px solid var(--line); border-radius: 11px; }
+.app-connection h2 { font-size: 1.12rem; }
+.app-connection .field { max-width: 340px; }
+.app-connection .hint { margin: 8px 0; }
+.connection-enable { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0; }
+.connection-paths { padding-left: 20px; margin: 9px 0 0; color: var(--secondary); font-size: .87rem; overflow-wrap: anywhere; }
+.connection-paths li + li { margin-top: 8px; }
 .connection-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; background: #e8ede9; border: 1px solid #cfd9d4; border-radius: 11px; }
 .connection-panel h2, .setup-steps h2 { font-size: 1.04rem; }
 .connection-panel p, .setup-steps p { margin-top: 5px; font-size: .9rem; color: var(--secondary); }
@@ -156,7 +171,7 @@ dialog h2 { margin-bottom: 14px; font-size: 1.25rem; }
   #save-status { font-size: .74rem; }
   .app-row { gap: 7px; }
   .app-row .color-dot { display: none; }
-  .app-row { grid-template-columns: 34px minmax(0,1fr) auto auto; }
+  .app-row { grid-template-columns: 34px minmax(0,1fr) auto auto auto; }
   .widget-group .app-row { grid-template-columns: 34px minmax(0,1fr) auto auto auto; }
 }
 @media (max-width: 406px) {

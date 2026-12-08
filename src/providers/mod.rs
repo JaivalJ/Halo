@@ -156,10 +156,22 @@ pub fn browser_data_file(file_name: &str) -> PathBuf {
 
 /// Config dir from an override env var, else %USERPROFILE%\<default_sub>.
 pub fn config_dir(env_var: &str, default_sub: &str) -> PathBuf {
-    if let Some(p) = std::env::var_os(env_var) {
+    if let Some(p) = std::env::var_os(env_var).filter(|path| !path.is_empty()) {
         return PathBuf::from(p);
     }
     PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(default_sub)
+}
+
+#[cfg(test)]
+mod config_tests {
+    #[test]
+    fn empty_config_override_uses_the_default_directory() {
+        const TEST_OVERRIDE: &str = "HALO_TEST_EMPTY_ACCOUNT_DIRECTORY";
+        std::env::set_var(TEST_OVERRIDE, "");
+        let actual = super::config_dir(TEST_OVERRIDE, ".codex");
+        std::env::remove_var(TEST_OVERRIDE);
+        assert_eq!(actual, super::config_dir(TEST_OVERRIDE, ".codex"));
+    }
 }
 
 pub fn read_json(path: PathBuf, app: &str) -> Result<Value, String> {
