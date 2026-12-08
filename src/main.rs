@@ -332,7 +332,7 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             0
         }
         WM_APP_REFRESH => {
-            queue_fetch(FETCH_BROWSER);
+            if wp == 1 { spawn_fetch(); } else { queue_fetch(FETCH_BROWSER); }
             0
         }
         WM_APP_OPEN_SETTINGS => {

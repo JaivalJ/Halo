@@ -61,11 +61,11 @@ pub fn run(print_url: bool) -> io::Result<()> {
             }
             std::process::exit(0);
         })?;
-    serve(listener, &host, &prefix);
+    serve(listener, &host, &prefix, !print_url);
     Ok(())
 }
 
-fn serve(listener: TcpListener, host: &str, prefix: &str) {
+fn serve(listener: TcpListener, host: &str, prefix: &str, launch_apps: bool) {
     let mut alive = Instant::now();
     let mut fd = WSAPOLLFD { fd: listener.as_raw_socket() as _, events: POLLRDNORM, revents: 0 };
     loop {
@@ -74,13 +74,13 @@ fn serve(listener: TcpListener, host: &str, prefix: &str) {
             break;
         }
         let Ok((stream, _)) = listener.accept() else { break };
-        if let Ok(true) = handle(stream, host, prefix) {
+        if let Ok(true) = handle(stream, host, prefix, launch_apps) {
             alive = Instant::now();
         }
     }
 }
 
-fn handle(mut stream: TcpStream, host: &str, prefix: &str) -> io::Result<bool> {
+fn handle(mut stream: TcpStream, host: &str, prefix: &str, launch_apps: bool) -> io::Result<bool> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     stream.set_nodelay(true)?;
@@ -113,14 +113,21 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str) -> io::Result<bool> {
         let valid = header("Origin") == Some(origin.as_str())
             && header("Content-Type").is_some_and(|t| t.split(';').next() == Some("application/json"));
         let length = header("Content-Length").and_then(|n| n.parse::<usize>().ok());
-        if !valid || header("Transfer-Encoding").is_some() || !matches!(length, Some(1..=MAX_BODY)) {
+        let framed = header("Transfer-Encoding").is_none() && matches!(length, Some(1..=MAX_BODY));
+        if !valid || !framed {
+            if framed {
+                // Drain bounded rejected bodies so closing the socket delivers the 403 on Windows.
+                let _ = io::copy(&mut (&mut reader).take(length.unwrap_or_default() as u64), &mut io::sink());
+            }
             respond(&mut stream, "403 Forbidden", "text/plain", b"Settings request rejected")?;
             return Ok(false);
         }
         let mut body = vec![0; length.unwrap_or_default()];
         reader.read_exact(&mut body)?;
         let (status, output) = match serde_json::from_slice::<Value>(&body) {
-            Ok(input) if route == "api/preferences" => update_preferences(input),
+            Ok(input) if route == "api/preferences" => update_preferences(input, launch_apps),
+            Ok(input) if route == "api/connect" => connect(&input, launch_apps),
+            Ok(input) if route == "api/check-usage" => check_usage(&input, launch_apps),
             Ok(input) if route == "api/startup" => update_startup(&input),
             _ => ("400 Bad Request", json!({"error":"Invalid settings request"})),
         };
@@ -178,6 +185,7 @@ fn state() -> Value {
             "id": p.id(), "name": p.name(), "group": catalog::group(p.id()),
             "color": preferences::color_hex(p.color()), "sources": sources,
             "logo": providers::brands::index(p.id()), "command": catalog::command(p.id()),
+            "url": p.open().url,
             "api_key": providers::accounts::key_name(p.id()),
             "desktop": p.open().app_id.is_some(), "cli": catalog::command(p.id()).is_some(),
         })
@@ -189,23 +197,32 @@ fn state() -> Value {
     })
 }
 
+const BROWSER_PAGES: &[(&str, &str)] = &[
+    ("claude", "https://claude.ai/settings/usage"),
+    ("codex", "https://chatgpt.com/codex"),
+    ("gemini", "https://gemini.google.com/usage"),
+    ("muse", "https://muse.ai"),
+    ("cursor", "https://cursor.com/dashboard/usage"),
+    ("perplexity", "https://www.perplexity.ai/"),
+    ("grok", "https://grok.com/"),
+    ("le-chat", "https://chat.mistral.ai/"),
+    ("kimi", "https://www.kimi.com/membership/subscription?tab=quota"),
+];
+
+fn cli_login(id: &str) -> Option<(&'static str, bool)> {
+    match id {
+        "claude" => Some(("claude auth login", providers::claude::has_login())),
+        "codex" => Some(("codex login", providers::codex::has_login())),
+        _ => None,
+    }
+}
+
 fn setup_state() -> Value {
     let connection = std::fs::read(crate::native_host::connection_path()).ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
     let extension_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|dir| dir.join("extension")));
     let extension_present = extension_dir.as_ref().is_some_and(|dir| dir.join("manifest.json").is_file());
-    let setup_urls = [
-        ("claude", "https://claude.ai/settings/usage"),
-        ("codex", "https://chatgpt.com/codex"),
-        ("gemini", "https://gemini.google.com/usage"),
-        ("muse", "https://muse.ai"),
-        ("cursor", "https://cursor.com/dashboard/usage"),
-        ("perplexity", "https://www.perplexity.ai/"),
-        ("grok", "https://grok.com/"),
-        ("le-chat", "https://chat.mistral.ai/"),
-        ("kimi", "https://www.kimi.com/membership/subscription?tab=quota"),
-    ];
-    let readings: serde_json::Map<_, _> = setup_urls.into_iter().map(|(id, url)| {
+    let readings: serde_json::Map<_, _> = BROWSER_PAGES.iter().map(|&(id, url)| {
         use providers::Provider;
         let sample = match id {
             "gemini" => providers::gemini::Gemini.fetch(),
@@ -215,10 +232,19 @@ fn setup_state() -> Value {
         let timestamp = sample.ok().and_then(|usage| usage.sampled_at);
         (id.to_string(), json!({"url":url, "sampled_at":timestamp}))
     }).collect();
+    let cli: serde_json::Map<_, _> = ["claude", "codex"].into_iter().filter_map(|id| {
+        let (command, signed_in) = cli_login(id)?;
+        Some((id.into(), json!({"command":command, "signed_in":signed_in})))
+    }).collect();
+    let api: serde_json::Map<_, _> = catalog::SERVICES.iter().filter_map(|app| {
+        let key = providers::accounts::key_name(app.id)?;
+        let available = std::env::var(key).is_ok_and(|value| !value.trim().is_empty());
+        Some((app.id.into(), json!(available)))
+    }).collect();
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
-        "readings": readings,
+        "readings": readings, "cli": cli, "api": api,
     })
 }
 
@@ -240,22 +266,74 @@ fn parse_update(input: &Value, current: &Value) -> Result<Preferences, (&'static
     Ok(updated)
 }
 
-fn update_preferences(input: Value) -> (&'static str, Value) {
+fn update_preferences(input: Value, notify: bool) -> (&'static str, Value) {
     let updated = match parse_update(&input, &Preferences::load().to_json()) {
         Ok(updated) => updated,
         Err(response) => return response,
     };
-    if updated.save().is_err() {
-        return ("500 Internal Server Error", json!({"error":"Windows could not save Halo settings."}));
-    }
+    if let Err(error) = save_preferences(&updated, notify) { return error; }
+    let preferences = updated.to_json();
+    ("200 OK", json!({"revision": revision(&preferences), "preferences": preferences}))
+}
+
+fn save_preferences(prefs: &Preferences, notify: bool) -> Result<(), (&'static str, Value)> {
+    prefs.save().map_err(|_| ("500 Internal Server Error", json!({"error":"Windows could not save Halo settings."})))?;
+    if notify { notify_widget(crate::WM_APP_SETTINGS_CHANGED, 0); }
+    Ok(())
+}
+
+fn notify_widget(message: u32, flag: usize) {
     unsafe {
         let pill = FindWindowW(crate::wide("HaloPill").as_ptr(), null());
         if !pill.is_null() {
-            PostMessageW(pill, crate::WM_APP_SETTINGS_CHANGED, 0, 0);
+            PostMessageW(pill, message, flag, 0);
         }
     }
-    let preferences = updated.to_json();
-    ("200 OK", json!({"revision": revision(&preferences), "preferences": preferences}))
+}
+
+fn check_usage(input: &Value, notify: bool) -> (&'static str, Value) {
+    let id = input["id"].as_str().unwrap_or_default();
+    let prefs = Preferences::load();
+    let source = prefs.provider(id).source;
+    if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File)
+        || source == Source::Automatic && cli_login(id).is_some_and(|(_, ready)| ready)) {
+        notify_widget(crate::WM_APP_REFRESH, 1);
+    }
+    ("200 OK", setup_state())
+}
+
+fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
+    let mut prefs = Preferences::load();
+    let old = prefs.to_json();
+    if input["revision"].as_str() != Some(&revision(&old)) {
+        return ("409 Conflict", json!({"error":"This tab has older settings. Reopen Halo Settings and try again."}));
+    }
+    let Some(id) = input["id"].as_str().filter(|id| providers::is_builtin(id) || prefs.custom.contains_key(*id)) else {
+        return ("400 Bad Request", json!({"error":"Halo could not find that app."}));
+    };
+    let method = input["method"].as_str().and_then(|key| {
+        preferences::sources(id).iter().copied().find(|source| *source != Source::Automatic && source.key() == key)
+    });
+    let Some(source) = method else {
+        return ("400 Bad Request", json!({"error":"That app uses a different connection method."}));
+    };
+    if !prefs.enabled(id) { prefs.visible.push(id.into()); }
+    prefs.providers.entry(id.into()).or_default().source = source;
+    let preferences = prefs.to_json();
+    if preferences != old {
+        if let Err(error) = save_preferences(&prefs, launch_apps) { return error; }
+    }
+    let opened = match source {
+        Source::Browser => BROWSER_PAGES.iter().find(|(provider, _)| *provider == id)
+            .map(|&(_, url)| !launch_apps || crate::launch::setup_chrome(url)),
+        Source::Local => cli_login(id).filter(|&(_, signed_in)| !signed_in)
+            .map(|(command, _)| !launch_apps || crate::launch::setup_cli(command)),
+        _ => None,
+    };
+    if launch_apps && matches!(source, Source::Local | Source::Api | Source::File) && preferences == old {
+        notify_widget(crate::WM_APP_REFRESH, 1);
+    }
+    ("200 OK", json!({"revision":revision(&preferences), "preferences":preferences, "opened":opened}))
 }
 
 fn update_startup(input: &Value) -> (&'static str, Value) {
@@ -282,7 +360,7 @@ mod tests {
         client.set_read_timeout(Some(TIMEOUT)).unwrap();
         let runner = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            handle(stream, &host.to_string(), "/test-session/").unwrap();
+            handle(stream, &host.to_string(), "/test-session/", false).unwrap();
         });
         client.write_all(request(&host.to_string()).as_bytes()).unwrap();
         let mut response = String::new();

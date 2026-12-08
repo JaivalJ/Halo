@@ -1,11 +1,20 @@
 //! Codex (ChatGPT plan) limits. Reads the token the Codex CLI already saved (read-only).
 
 use super::{config_dir, get_json, read_json, Limit, OpenTarget, Provider, Usage};
+use serde_json::Value;
 
 pub struct Codex;
 
 const APP: &str = "Codex";
 pub const CHAT_URL: &str = "https://chatgpt.com/";
+
+fn login() -> Result<Value, String> {
+    read_json(config_dir("CODEX_HOME", ".codex").join("auth.json"), APP)
+}
+
+pub fn has_login() -> bool {
+    login().is_ok_and(|creds| creds["tokens"]["access_token"].as_str().is_some_and(|token| !token.is_empty()))
+}
 
 impl Provider for Codex {
     fn id(&self) -> &'static str { "codex" }
@@ -22,7 +31,7 @@ impl Provider for Codex {
     }
 
     fn fetch(&self) -> Result<Usage, String> {
-        let creds = read_json(config_dir("CODEX_HOME", ".codex").join("auth.json"), APP)?;
+        let creds = login()?;
         let tokens = &creds["tokens"];
         let token = tokens["access_token"].as_str().ok_or(format!("Not signed in to {APP}"))?;
 

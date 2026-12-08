@@ -71,6 +71,14 @@ pub fn run_settings_url() {
     message("Halo could not open settings in your browser.");
 }
 
+pub fn setup_chrome(url: &str) -> bool {
+    shell_open("chrome.exe", Some(&format!("\"{url}\"")), true)
+}
+
+pub fn setup_cli(command: &str) -> bool {
+    shell_open("cmd.exe", Some(&format!("/d /k {command}")), true)
+}
+
 pub fn run_provider(id: &str) {
     let prefs = Preferences::load();
     let click = prefs.provider(id).click;

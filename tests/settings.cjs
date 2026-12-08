@@ -14,7 +14,11 @@ const temp = fs.realpathSync(os.tmpdir());
 const appdata = fs.mkdtempSync(path.join(temp, "halo-settings-test-"));
 const halo = path.join(appdata, "Halo");
 const prefsFile = path.join(halo, "preferences.json");
-const env = { ...process.env, APPDATA: appdata };
+const codexHome = path.join(appdata, "codex");
+const env = {
+  ...process.env, APPDATA: appdata, CODEX_HOME: codexHome,
+  CLAUDE_CONFIG_DIR: path.join(appdata, "claude"), DEEPSEEK_API_KEY: "",
+};
 let processHandle;
 let base;
 
@@ -39,7 +43,13 @@ async function stop() {
   }
 }
 
-const request = (route, options) => fetch(new URL(route, base), { ...options, signal: AbortSignal.timeout(8000) });
+async function request(route, options) {
+  try {
+    return await fetch(new URL(route, base), { ...options, signal: AbortSignal.timeout(8000) });
+  } catch (error) {
+    throw new Error("Settings request failed for " + route, { cause: error });
+  }
+}
 const get = async route => {
   const response = await request(route);
   assert.equal(response.status, 200);
@@ -98,6 +108,10 @@ async function testServer() {
   assert.equal((await request("/api/state")).status, 404);
   assert.equal((await post("api/startup", { enabled: "yes" })).status, 400);
   assert.equal((await post("api/preferences", fresh, "https://example.org")).status, 403);
+  const unsupported = { id: "midjourney", method: "browser", revision: fresh.revision };
+  assert.equal((await post("api/connect", unsupported, "https://example.org")).status, 403);
+  assert.equal((await post("api/connect", unsupported)).status, 400);
+  assert.equal(fs.existsSync(prefsFile), false);
   assert.equal(native({ action: "connection-check", version: "not a version" }), false);
   connect();
   const connection = await get("api/setup");
@@ -176,22 +190,30 @@ async function testBrowser(modulePath) {
       await page.getByText("Saved to Halo", { exact: true }).waitFor();
     };
     await heading("Connect your apps").waitFor();
-    const chromeSetup = page.getByRole("region", { name: "Chrome setup" });
+    const chromeSetup = page.locator("#setup-chrome");
     assert.equal(await chromeSetup.isVisible(), false);
     await page.getByLabel("App to connect").selectOption("gemini");
-    await page.getByText("Waiting for a reading").first().waitFor();
-    const openGemini = page.getByRole("link", { name: "Open Gemini", exact: true });
-    assert.equal(await openGemini.getAttribute("href"), "https://gemini.google.com/usage");
+    await page.getByText("Waiting for the first reading from Chrome.").waitFor();
+    assert.equal(fs.existsSync(prefsFile), false);
+    await click("Copy usage page");
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "https://gemini.google.com/usage");
+    await page.getByText("One-time Chrome extension setup", { exact: true }).click();
     await click("Copy address");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "chrome://extensions");
     if (fs.existsSync(chromeManifest)) {
       await click("Copy folder path");
       assert.equal(path.resolve(await page.evaluate(() => navigator.clipboard.readText())), extension);
     }
+    await click("Open Gemini in Chrome");
+    await page.getByText(/Sign in to Gemini in the Chrome tab/).waitFor();
+    const tracked = await get("api/state");
+    assert.equal(tracked.preferences.providers.gemini.source, "browser");
+    assert.deepEqual(tracked.preferences.visible, defaults);
+    assert.equal(await page.getByRole("button", { name: "Save changes" }).isVisible(), false);
     connect();
-    await click("Check again");
-    await page.getByText(/Last connection .*0\.6\.0/).waitFor();
-    await page.getByText(/Last reading /).waitFor();
+    await click("Check connection");
+    await page.getByText(/Halo last heard from the extension/).waitFor();
+    await page.getByText(/Last reading from Chrome/).waitFor();
 
     await nav("Widget");
     await heading("Your widget").waitFor();
@@ -211,7 +233,7 @@ async function testBrowser(modulePath) {
       ["claude", "codex", "gemini", "muse"]);
     await option("Gemini");
     await page.getByRole("combobox", { name: "Usage source", exact: true }).selectOption("file");
-    await page.getByText(/usage\\gemini\.json/).waitFor();
+    await page.locator("#view-widget").getByText(/usage\\gemini\.json/).waitFor();
     await page.getByLabel("Click action").selectOption("none");
     await page.getByLabel("Accent color for Gemini").fill("#205e67");
     await save();
@@ -252,17 +274,20 @@ async function testBrowser(modulePath) {
     ]);
     await click("Usage setup for ChatGPT / Codex");
     assert.equal(await page.getByLabel("App to connect").inputValue(), "codex");
-    await page.getByText(/usage windows OpenAI reports for your ChatGPT account/).waitFor();
-    await page.getByText(/Open codex in your terminal/).waitFor();
-    const setupSource = page.getByRole("combobox", { name: "Usage source", exact: true });
-    await setupSource.selectOption("browser");
-    await chromeSetup.waitFor();
-    await page.getByRole("link", { name: "Open Codex usage" }).waitFor();
-    await setupSource.selectOption("local");
-    await page.getByText(/sign in with the account you use in the desktop app/).waitFor();
-    assert.equal(await chromeSetup.isVisible(), false);
-    await save();
+    await page.getByText(/same account you use in the desktop app/).waitFor();
+    await page.getByRole("button", { name: "Open Codex usage in Chrome" }).waitFor();
+    await click("Open Codex CLI sign-in");
+    await page.getByText(/Finish signing in through the terminal/).waitFor();
     assert.equal((await get("api/state")).preferences.providers.codex.source, "local");
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.writeFileSync(path.join(codexHome, "auth.json"), JSON.stringify({
+      tokens: { access_token: "fixture-only-credential" },
+    }));
+    await click("Check connection");
+    await page.getByText("Saved CLI sign-in found.", { exact: true }).waitFor();
+    await click("Use my Codex CLI sign-in");
+    await page.getByText(/Halo is tracking ChatGPT \/ Codex with your CLI sign-in/).waitFor();
+    assert.ok(!(await page.locator("body").innerText()).includes("fixture-only-credential"));
     await nav("App library");
     const search = page.getByRole("searchbox", { name: "Find an app" });
     await search.fill("Midjourney");
@@ -270,8 +295,8 @@ async function testBrowser(modulePath) {
     await page.getByText("Opens the website for this app.", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("Click action", { exact: true }).locator("[value=desktop]").count(), 0);
     await click("Usage setup for Midjourney");
-    await page.getByText(/choose Local usage file and supply your own readings/).waitFor();
-    await setupSource.selectOption("file");
+    await page.getByText("Shortcut only", { exact: true }).waitFor();
+    await page.getByText("Import my own usage reading", { exact: true }).click();
     await page.getByText(/usage\\midjourney\.json/).waitFor();
     assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
     await nav("App library");
@@ -283,10 +308,12 @@ async function testBrowser(modulePath) {
     await page.getByText("No apps match your search.").waitFor();
     await search.fill("deepseek");
     await click("Usage setup for DeepSeek API");
-    await page.getByText(/save it as DEEPSEEK_API_KEY/).waitFor();
-    assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
-    await click("Add to widget");
-    await page.getByText("Save your widget changes to apply them.", { exact: true }).waitFor();
+    await page.getByText("DEEPSEEK_API_KEY", { exact: true }).waitFor();
+    assert.equal(await chromeSetup.isVisible(), false);
+    assert.ok(!(await get("api/state")).preferences.visible.includes("deepseek-api"));
+    await click("Use my API key");
+    await page.getByText("Halo will read usage when the API key is available.", { exact: true }).waitFor();
+    assert.ok((await get("api/state")).preferences.visible.includes("deepseek-api"));
     await nav("App library");
     await option("DeepSeek API");
     await page.getByRole("combobox", { name: "Usage source", exact: true }).selectOption("api");

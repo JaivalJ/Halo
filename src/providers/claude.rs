@@ -12,6 +12,21 @@ pub struct Claude;
 const APP: &str = "Claude Code";
 static BACKOFF: Mutex<Backoff> = Mutex::new(Backoff { retry: None, strikes: 0 });
 
+fn login() -> Result<Value, String> {
+    read_json(config_dir("CLAUDE_CONFIG_DIR", ".claude").join(".credentials.json"), APP)
+}
+
+fn expired(oauth: &Value) -> bool {
+    oauth["expiresAt"].as_i64().is_some_and(|ms| ms / 1000 <= timefmt::now())
+}
+
+pub fn has_login() -> bool {
+    login().is_ok_and(|creds| {
+        let oauth = &creds["claudeAiOauth"];
+        oauth["accessToken"].as_str().is_some_and(|token| !token.is_empty()) && !expired(oauth)
+    })
+}
+
 struct Backoff {
     retry: Option<Instant>,
     strikes: u32,
@@ -50,10 +65,10 @@ impl Provider for Claude {
     }
 
     fn fetch(&self) -> Result<Usage, String> {
-        let creds = read_json(config_dir("CLAUDE_CONFIG_DIR", ".claude").join(".credentials.json"), APP)?;
+        let creds = login()?;
         let oauth = &creds["claudeAiOauth"];
         let token = oauth["accessToken"].as_str().ok_or(format!("Not signed in to {APP}"))?;
-        if oauth["expiresAt"].as_i64().is_some_and(|ms| ms / 1000 <= timefmt::now()) {
+        if expired(oauth) {
             return Err(format!("Login expired: open {APP}"));
         }
 

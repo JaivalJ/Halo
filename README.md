@@ -5,8 +5,8 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 ## Install
 
 1. Download the Windows ZIP from [GitHub Releases](https://github.com/JaivalJ/Halo/releases/latest) and choose **Extract All**. Keep the `extension` folder next to `Halo.exe`.
-2. Open `Halo.exe`. On a fresh install, Halo opens **Connect apps** in your default browser. You can also find your app in the **App library** and click **Usage setup**. Choose how Halo should read usage. Add the app to your widget and click **Save changes**.
-3. For browser usage, choose **Signed-in Chrome tab**. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Open the usage page in that Chrome profile, sign in, and refresh it. **Check again** shows Halo’s last connection and reading for the selected browser source. For a CLI-backed app, choose **Local CLI account** and sign in through the CLI using the same account you use in its desktop app.
+2. Open `Halo.exe`. On a fresh install, Halo opens **Connect apps** in your default browser. You can also find your app in the **App library** and click **Usage setup**. Choose one of the actions for that app to start tracking. Halo adds the app to the widget and applies the connection in the same step.
+3. For browser usage, use **One-time Chrome extension setup** the first time you use a Chrome profile. In Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Then use the app’s **Open in Chrome** action, sign in in that profile, and use **Check connection** to see when a reading arrives. For a supported CLI, use its sign-in action or reuse your existing sign-in.
 
 When upgrading, quit Halo before replacing the app files. To update an existing Chrome extension, open the Extensions page and press **Reload** on Halo after replacing its files. Then refresh the provider tabs. Your Halo settings carry over when you open the new version.
 
@@ -20,7 +20,7 @@ Right-click the widget and choose **Settings**. Halo opens the settings page in 
 - **App library** lets you search for and turn on apps. Each entry shows whether usage comes from Chrome, a CLI account, an API key, or a local file. Newly enabled apps appear at the end of the widget.
 - **Display** controls the vertical, horizontal, or compact layout, the hover card, and which usage limit the pill highlights.
 - Each app’s **Options** include its **Usage source**, **Click action**, and **Accent color**. The color applies to the widget’s usage accents and leaves the logo artwork intact. **Use default** restores the app’s standard color.
-- **Usage source** controls where Halo gets readings. For Chrome, the extension reads usage from your signed-in tab. A website shortcut can display usage from a file you provide.
+- **Usage source** in Options controls where Halo gets readings. **Automatic** uses Halo’s default source for that app. The Chrome extension reads usage from a signed-in tab. A website shortcut can display usage from a file you provide.
 - **Click action** controls what opens when you click the widget. **Automatic** returns to an available finished Claude Code or Codex terminal session, or opens the supported Windows app and falls back to the website. Halo offers **Open Windows app** when it has a Windows launch target for that entry.
 - **Save changes** applies layout, provider, and color changes to the running widget. The **Start with Windows** switch applies immediately.
 

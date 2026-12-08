@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const catalogGroups = ["Chat and research", "Coding", "Build and create", "APIs and models", "Custom"];
 const sourceLabels = {
-  automatic: "Automatic", local: "Local CLI account", browser: "Signed-in Chrome tab",
+  automatic: "Automatic", local: "Local CLI account", browser: "Chrome extension",
   api: "API key", file: "Local usage file", shortcut: "Shortcut only",
 };
 const clickLabels = {
@@ -314,7 +314,7 @@ function providerRow(app, index) {
 
 function availability(app) {
   if (app.sources.includes("local")) return "Tracks usage through CLI or Chrome";
-  if (app.sources.includes("browser")) return "Reads usage from your signed-in Chrome tab";
+  if (app.sources.includes("browser")) return "Tracks usage with the Chrome extension";
   if (app.sources.includes("api")) return "Reads usage with an API key";
   return "Website shortcut · optional usage file";
 }
@@ -358,7 +358,26 @@ function lastReading(seconds) {
 
 function openConnection(id) {
   setupApp = id;
+  $("setup-result").textContent = "";
   switchView("setup");
+}
+
+function connectionCard(title, description) {
+  const card = make("section", "setup-method");
+  card.append(make("h3", "", title), make("p", "hint", description));
+  return card;
+}
+
+function connectionLink(label, url) {
+  const link = make("a", "provider-link", label);
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+function connectionButton(label, app, method, secondary = false) {
+  return button(secondary ? "secondary" : "primary", label, () => connectApp(app, method));
 }
 
 function renderInstructions() {
@@ -377,133 +396,188 @@ function renderInstructions() {
   select.value = app?.id ?? "";
   const box = $("app-instructions");
   box.replaceChildren();
+  const extension = $("setup-chrome");
+  extension.hidden = true;
   if (!app) {
-    $("setup-chrome").hidden = true;
-    box.append(make("p", "hint", "Choose an app to see how Halo can read its usage."));
+    box.append(make("p", "hint", "Start with the AI you use. Halo will show the sign-in step for that app."));
     return;
   }
-  const source = selectedSource(app);
-  const browser = app.sources.includes("browser");
-  const local = app.sources.includes("local");
-  $("setup-chrome").hidden = !(source === "browser" || source === "automatic" && browser && !local);
+  if (!prefs.visible.includes(app.id)) box.append(make("p", "hint", "Starting tracking adds " + app.name + " to your widget."));
 
-  const methods = make("label", "field");
-  const method = make("select", "");
-  method.id = "setup-source";
-  method.setAttribute("aria-label", "Usage source");
-  for (const source of app.sources) method.add(new Option(sourceLabels[source], source));
-  method.value = source;
-  method.addEventListener("change", () => {
-    settingsFor(app.id).source = method.value;
-    changed();
-    renderSetupView();
-    $("setup-source").focus();
-  });
-  methods.append("Usage source", method);
-  box.append(methods);
-
-  const shown = prefs.visible.includes(app.id);
-  if (!shown) {
-    const add = button("primary", "Add to widget", () => {
-      prefs.visible.push(app.id);
-      changed();
-      updatePreview();
-      renderInstructions();
-      renderSetup();
-      $("setup-app").focus();
+  const reading = setup.readings[app.id];
+  if (reading) {
+    const site = app.id === "codex" ? "Codex usage" : app.name;
+    const card = connectionCard("Use Chrome", "Sign in to " + app.name + " in Chrome. The Halo extension reads usage from that page and sends it to your widget.");
+    const state = make("p", "reading-note");
+    state.id = "browser-reading";
+    const actions = make("div", "setup-actions");
+    const address = make("input", "usage-address");
+    address.readOnly = true;
+    address.hidden = true;
+    address.value = reading.url;
+    address.setAttribute("aria-label", "Usage page address");
+    const copy = button("secondary", "Copy usage page", async () => {
+      try {
+        await navigator.clipboard.writeText(address.value);
+        $("setup-result").textContent = "Usage page copied. Paste it in the Chrome profile with Halo’s extension.";
+      } catch {
+        address.hidden = false;
+        address.focus();
+        address.select();
+      }
     });
-    const enable = make("div", "connection-enable");
-    enable.append(make("p", "hint", "Add " + app.name + " to show it on the widget, then save your changes."), add);
-    box.append(enable);
-  } else if (dirty) {
-    box.append(make("p", "hint", "Save your widget changes to apply them."));
+    actions.append(connectionButton("Open " + site + " in Chrome", app, "browser"), copy);
+    card.append(state, actions, address);
+    box.append(card);
+    extension.hidden = false;
   }
-  if (app.id === "codex") {
-    box.append(make("p", "hint", "This tile shows the usage windows OpenAI reports for your ChatGPT account. Use Click action to choose which app, browser page, or CLI opens."));
+
+  const cli = setup.cli[app.id];
+  if (cli) {
+    const cliName = app.id === "claude" ? "Claude Code" : "Codex CLI";
+    const card = connectionCard("Use " + cliName, "Sign in with the same account you use in the desktop app. Halo reads the account’s usage through the CLI sign-in.");
+    const state = make("p", "reading-note");
+    state.id = "cli-reading";
+    const actions = make("div", "setup-actions");
+    const connect = connectionButton("Open " + cliName + " sign-in", app, "local", Boolean(reading));
+    connect.id = "cli-connect";
+    const install = app.id === "claude" ? "https://code.claude.com/docs/en/setup" : "https://learn.chatgpt.com/docs/cli";
+    actions.append(connect, connectionLink("Install " + cliName, install), make("code", "", cli.command));
+    card.append(state, actions);
+    box.append(card);
   }
-  const paths = make("ul", "connection-paths");
-  if (source === "automatic" && local) {
-    const order = app.id === "claude"
-      ? "Automatic checks for a recent reading from Chrome, then tries your Claude Code sign-in."
-      : "Automatic tries your Codex CLI sign-in first, then a reading from Chrome.";
-    paths.append(make("li", "", order + " Choose Signed-in Chrome tab above for browser setup."));
+
+  if (app.api_key) {
+    const card = connectionCard("Use a " + app.name + " API key", "Create a key in your provider account. Add it to your Windows user environment as shown below, then reopen Halo.");
+    const state = make("p", "reading-note");
+    state.id = "api-reading";
+    const actions = make("div", "setup-actions");
+    if (app.url) actions.append(connectionLink("Open " + app.name, app.url));
+    actions.append(make("code", "", app.api_key), connectionButton("Use my API key", app, "api"));
+    card.append(state, actions);
+    box.append(card);
   }
-  if (!$("setup-chrome").hidden) {
-    paths.append(make("li", "", "Chrome. Load Halo’s extension below, then open the usage page and sign in using that Chrome profile."));
+
+  if (!reading && !cli && !app.api_key) {
+    const card = connectionCard("Shortcut only", "Halo can open " + app.name + " from the widget. Automatic usage tracking is unavailable for this app.");
+    card.append(connectionButton("Add shortcut", app, "shortcut"));
+    box.append(card);
   }
-  if (source === "local" || (source === "automatic" && local)) {
-    paths.append(make("li", "", "CLI. Open " + app.command + " in your terminal and sign in with the account you use in the desktop app. You can use the desktop app after signing in to the CLI. Halo reads the account’s allowance."));
+
+  const manual = make("details", "setup-manual");
+  const file = make("p", "hint", "Save your own JSON reading to ");
+  file.append(make("code", "", "%APPDATA%\\Halo\\usage\\" + app.id + ".json"), ".");
+  manual.append(make("summary", "", "Import my own usage reading"), file,
+    make("pre", "usage-example", JSON.stringify({ limits: [{ label: "Weekly", used_percent: 25 }] }, null, 2)),
+    connectionButton("Use my usage file", app, "file", true));
+  box.append(manual);
+
+  if (reading || cli || app.api_key) {
+    box.append(button("secondary", "Check connection", () => checkConnection(true)));
   }
-  if (app.api_key && (source === "api" || source === "automatic")) {
-    paths.append(make("li", "", "API key. Create a key with " + app.name + ". In Windows, open Edit environment variables for your account and save it as " + app.api_key + ". Restart Halo to load the key."));
-  }
-  if (source === "shortcut") {
-    paths.append(make("li", "", "Shortcut. Use the icon to open the app from your widget. To display usage, choose Local usage file and supply your own readings."));
-  }
-  if (source === "file") {
-    const file = make("li", "", "Save a JSON reading to ");
-    file.append(make("code", "", "%APPDATA%\\Halo\\usage\\" + app.id + ".json"), ". Choose Refresh now in Halo’s widget menu after updating the file.");
-    file.append(make("pre", "usage-example", JSON.stringify({ limits: [{ label: "Weekly", used_percent: 25 }] }, null, 2)));
-    paths.append(file);
-  }
-  box.append(paths);
 }
 
 function renderSetupView() {
   renderInstructions();
-  if (!$("setup-chrome").hidden) {
-    renderSetup();
-    void checkConnection();
-  }
+  renderSetup();
+  if (setupApp) void checkConnection();
 }
 
 function renderSetup() {
   const connection = lastReading(setup.checked_at);
   $("connection-status").textContent = connection
-    ? "Last connection " + connection + " · Halo extension " + setup.chrome_version
-    : "No connection check yet. Load or reload the Chrome extension, then check again.";
+    ? "Halo last heard from the extension on " + connection + "."
+    : "Halo is waiting for the first extension check-in.";
   $("extension-folder").value = setup.extension_folder ?? "";
   $("copy-folder").disabled = !setup.extension_present;
   $("extension-missing").hidden = setup.extension_present;
-  const list = $("provider-readings");
-  list.replaceChildren();
-  for (const id of setupApp ? [setupApp] : prefs.visible) {
-    const reading = setup.readings[id];
-    const mode = prefs.providers[id]?.source ?? "automatic";
-    if (!reading || (!setupApp && !["automatic", "browser"].includes(mode))) continue;
-    const app = catalog.find(entry => entry.id === id);
-    const row = make("div", "reading-row");
-    const site = make("a", "provider-link", "Open " + (id === "codex" ? "Codex usage" : app.name));
-    site.href = reading.url;
-    site.target = "_blank";
-    site.rel = "noopener noreferrer";
-    const time = lastReading(reading.sampled_at);
-    const recent = time && Date.now() / 1000 - reading.sampled_at < 3600;
-    const note = make("span", "reading-note", time ? "Last reading " + time : "Waiting for a reading");
-    note.dataset.recent = String(Boolean(recent));
-    row.append(logo(app), site, note);
-    list.append(row);
+  const browser = $("browser-reading");
+  if (browser) {
+    const sampled = setup.readings[setupApp]?.sampled_at;
+    const time = lastReading(sampled);
+    browser.textContent = time ? "Last reading from Chrome " + time : "Waiting for the first reading from Chrome.";
+    browser.dataset.recent = String(Boolean(time && Date.now() / 1000 - sampled < 3600));
   }
-  if (!list.childElementCount) list.append(make("p", "hint", "No apps on your widget are set to read usage from Chrome."));
+  const cli = $("cli-reading");
+  if (cli) {
+    const ready = setup.cli[setupApp]?.signed_in;
+    cli.textContent = ready ? "Saved CLI sign-in found." : "Halo is waiting for a local CLI sign-in.";
+    cli.dataset.recent = String(Boolean(ready));
+    const name = setupApp === "claude" ? "Claude Code" : "Codex CLI";
+    $("cli-connect").textContent = ready ? "Use my " + name + " sign-in" : "Open " + name + " sign-in";
+  }
+  const api = $("api-reading");
+  if (api) {
+    const ready = setup.api[setupApp];
+    api.textContent = ready ? "API key available to Halo." : "Halo is waiting for the API key.";
+    api.dataset.recent = String(Boolean(ready));
+  }
 }
 
-async function checkConnection() {
-  const check = $("check-connection");
-  if (check.disabled) return;
-  check.disabled = true;
+let checkingConnection = false;
+async function checkConnection(refresh = false) {
+  if (checkingConnection) return;
+  checkingConnection = true;
   try {
-    setup = await request("api/setup");
+    setup = refresh ? await request("api/check-usage", { id: setupApp }) : await request("api/setup");
     renderSetup();
   } catch {
-    $("connection-status").textContent = "Halo Settings disconnected. Right-click the Halo widget and choose Settings to reconnect.";
+    $("setup-result").textContent = "Halo Settings disconnected. Right-click the Halo widget and choose Settings to reconnect.";
   } finally {
-    check.disabled = false;
+    checkingConnection = false;
+  }
+}
+
+async function connectApp(app, method) {
+  if (saving) return;
+  saving = true;
+  $("workspace").inert = true;
+  $("save").disabled = true;
+  $("discard").disabled = true;
+  const result = $("setup-result");
+  try {
+    const data = await request("api/connect", { id: app.id, method, revision });
+    revision = data.revision;
+    if (dirty) {
+      if (!prefs.visible.includes(app.id)) prefs.visible.push(app.id);
+      settingsFor(app.id).source = method;
+    } else {
+      prefs = data.preferences;
+    }
+    updatePreview();
+    if (method === "browser") {
+      result.textContent = data.opened
+        ? "Sign in to " + app.name + " in the Chrome tab. Come back here to check for a reading."
+        : "Chrome couldn’t open. Copy the usage page and paste it in the Chrome profile with Halo’s extension.";
+    } else if (method === "local") {
+      result.textContent = data.opened
+        ? "Finish signing in through the terminal, then click Check connection."
+        : data.opened === false ? "Open the terminal and run " + setup.cli[app.id].command + " to sign in."
+          : "Halo is tracking " + app.name + " with your CLI sign-in.";
+    } else if (method === "api") {
+      result.textContent = setup.api[app.id]
+        ? "Halo is using your API key to read " + app.name + " usage."
+        : "Halo will read usage when the API key is available.";
+    } else if (method === "file") {
+      result.textContent = "Halo will read usage from the file shown above.";
+    } else {
+      result.textContent = app.name + " shortcut added to your widget.";
+    }
+    void checkConnection();
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    saving = false;
+    $("workspace").inert = false;
+    $("save").disabled = !dirty;
+    $("discard").disabled = false;
   }
 }
 
 function switchView(next, focus = true) {
   if (!prefs) return;
   view = next;
+  $("save-controls").hidden = view === "setup" && !dirty;
   expanded = undefined;
   $("app-list").replaceChildren();
   $("widget-list").replaceChildren();
@@ -589,6 +663,7 @@ async function save() {
     prefs = data.preferences;
     dirty = false;
     $("discard").hidden = true;
+    $("save-controls").hidden = view === "setup";
     status("Saved to Halo");
     updatePreview();
     if (view === "setup") {
@@ -677,9 +752,9 @@ $("topmost").addEventListener("change", event => {
   prefs.topmost = event.target.checked;
   changed();
 });
-$("check-connection").addEventListener("click", checkConnection);
 $("setup-app").addEventListener("change", event => {
   setupApp = event.target.value;
+  $("setup-result").textContent = "";
   renderSetupView();
   $("setup-app").focus();
 });
@@ -698,11 +773,14 @@ window.addEventListener("beforeunload", event => {
   }
 });
 setInterval(() => {
-  if (document.visibilityState === "visible") fetch("api/ping").catch(() => {});
+  if (document.visibilityState !== "visible") return;
+  if (view === "setup" && setupApp) void checkConnection();
+  else fetch("api/ping").catch(() => {});
 }, 25_000);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
-    fetch("api/ping").catch(() => status("Open Settings again from Halo to reconnect.", true));
+    if (view === "setup" && setupApp) void checkConnection();
+    else fetch("api/ping").catch(() => status("Open Settings again from Halo to reconnect.", true));
   }
 });
 void load();
