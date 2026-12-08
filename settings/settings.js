@@ -380,6 +380,10 @@ function connectionButton(label, app, method, secondary = false) {
   return button(secondary ? "secondary" : "primary", label, () => connectApp(app, method));
 }
 
+function lastBrowserSignal() {
+  return Math.max(setup.checked_at ?? 0, ...Object.values(setup.readings).map(reading => reading.sampled_at ?? 0));
+}
+
 function renderInstructions() {
   const select = $("setup-app");
   select.replaceChildren(new Option("Choose an app…", ""));
@@ -407,7 +411,17 @@ function renderInstructions() {
   const reading = setup.readings[app.id];
   if (reading) {
     const site = app.id === "codex" ? "Codex usage" : app.name;
-    const card = connectionCard("Use Chrome", "Sign in to " + app.name + " in Chrome. The Halo extension reads usage from that page and sends it to your widget.");
+    const description = app.id === "perplexity"
+      ? "Use your Perplexity account in Chrome to read the limits available on its website. You can keep working in Comet or the desktop app."
+      : "Sign in to " + app.name + " in Chrome. The Halo extension reads usage from that page and sends it to your widget.";
+    const card = connectionCard("Use Chrome", description);
+    const prerequisite = make("div", "chrome-prerequisite");
+    prerequisite.id = "chrome-prerequisite";
+    prerequisite.append(make("p", "hint", "First, install the Halo extension in the Chrome profile you use to sign in."),
+      button("secondary", "Show extension install steps", () => {
+        extension.open = true;
+        extension.querySelector("summary").focus();
+      }));
     const state = make("p", "reading-note");
     state.id = "browser-reading";
     const actions = make("div", "setup-actions");
@@ -427,9 +441,10 @@ function renderInstructions() {
       }
     });
     actions.append(connectionButton("Open " + site + " in Chrome", app, "browser"), copy);
-    card.append(state, actions, address);
+    card.append(prerequisite, state, actions, address);
     box.append(card);
     extension.hidden = false;
+    extension.open = lastBrowserSignal() === 0;
   }
 
   const cli = setup.cli[app.id];
@@ -502,9 +517,13 @@ function renderSetupView() {
 
 function renderSetup() {
   const connection = lastReading(setup.checked_at);
+  const browserSample = lastReading(lastBrowserSignal());
   $("connection-status").textContent = connection
     ? "Halo last heard from the extension on " + connection + "."
-    : "Halo is waiting for the first extension check-in.";
+    : browserSample ? "Halo last received browser usage on " + browserSample + "."
+      : "Halo is waiting for the first signal from the Chrome extension.";
+  const prerequisite = $("chrome-prerequisite");
+  if (prerequisite) prerequisite.hidden = lastBrowserSignal() > 0;
   $("extension-folder").value = setup.extension_folder ?? "";
   $("copy-folder").disabled = !setup.extension_present;
   $("extension-missing").hidden = setup.extension_present;

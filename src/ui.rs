@@ -151,6 +151,18 @@ fn compact_count(count: u64) -> String {
     if count < 1000 { count.to_string() } else { format!("{}k", count / 1000) }
 }
 
+fn summary_percentage(limits: &[crate::providers::Limit], summary: Summary, now: i64) -> Option<f64> {
+    let active = || limits.iter().filter(|limit| !limit.expired(now));
+    let weekly = || active().find(|limit| limit.label == "Weekly").and_then(left);
+    let short = || active().find(|limit| limit.is_session()).and_then(left);
+    let tightest = || active().filter_map(left).reduce(f64::min);
+    match summary {
+        Summary::Weekly => weekly().or_else(tightest),
+        Summary::Session => short().or_else(weekly).or_else(tightest),
+        Summary::Tightest => tightest(),
+    }
+}
+
 pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
     let (w, h) = grid.canvas_size();
     let radius = (w.min(h) - 1.0) / 2.0;
@@ -160,12 +172,11 @@ pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
         return;
     }
 
+    let now = crate::timefmt::now();
     for (i, p) in st.iter().enumerate() {
         let (x, cy) = grid.cell(i);
         let ring_x = x + RING_X;
-        let weekly = || p.limits.iter().find(|l| l.label == "Weekly").and_then(left);
-        let tightest = || p.limits.iter().filter_map(left).reduce(f64::min);
-        let percent = if summary == Summary::Weekly { weekly().or_else(tightest) } else { tightest() };
+        let percent = summary_percentage(&p.limits, summary, now);
         let count = p.limits.iter().find_map(|limit| match limit.reading {
             Reading::CountLeft(value) => Some(value),
             _ => None,
@@ -262,17 +273,18 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
 
         // One line + bar per limit.
         for l in &p.limits {
-            let remaining = left(l);
-            let color = if p.error.is_some() || l.resets_at.is_some_and(|t| t <= now) { DIM } else {
+            let remaining = (!l.expired(now)).then(|| left(l)).flatten();
+            let color = if p.error.is_some() || l.expired(now) { DIM } else {
                 remaining.map_or(p.color, |lf| tone(p.color, lf))
             };
+            let name = if p.id == "claude" && l.is_session() { "5-hour" } else { &l.label };
             let label = match l.resets_at {
-                Some(t) if t > now => format!("{}  ·  resets in {}", l.label, timefmt::countdown(t - now)),
-                Some(_) => format!("{}  ·  awaiting refresh", l.label),
-                None => l.label.clone(),
+                Some(t) if t > now => format!("{name}  ·  resets in {}", timefmt::countdown(t - now)),
+                Some(_) => format!("{name}  ·  awaiting refresh"),
+                None => name.to_string(),
             };
             let (value, width) = match l.reading {
-                Reading::PercentUsed(_) => (format!("{:.0}%", remaining.unwrap_or_default()), 48.0),
+                Reading::PercentUsed(_) => (remaining.map_or_else(|| "—".into(), |value| format!("{value:.0}%")), 48.0),
                 Reading::CountLeft(count) => (format!("{count} left"), 86.0),
                 Reading::Balance(currency, cents) => {
                     let sign = if cents < 0 { "−" } else { "" };
@@ -323,6 +335,17 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_the_selected_window_and_falls_back_after_its_reset() {
+        let limits = [
+            crate::providers::Limit::percent("Session", 50.0, Some(1200)),
+            crate::providers::Limit::percent("Weekly", 25.0, Some(2400)),
+        ];
+        assert_eq!(summary_percentage(&limits, Summary::Session, 1100), Some(50.0));
+        assert_eq!(summary_percentage(&limits, Summary::Weekly, 1100), Some(75.0));
+        assert_eq!(summary_percentage(&limits, Summary::Session, 1200), Some(75.0));
+    }
 
     #[test]
     fn wrapped_cells_keep_draw_and_click_positions_aligned() {

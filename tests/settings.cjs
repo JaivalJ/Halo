@@ -198,7 +198,9 @@ async function testBrowser(modulePath) {
     assert.equal(fs.existsSync(prefsFile), false);
     await click("Copy usage page");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "https://gemini.google.com/usage");
-    await page.getByText("One-time Chrome extension setup", { exact: true }).click();
+    await page.getByText(/First, install the Halo extension/).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), true);
+    assert.equal(await chromeSetup.getAttribute("open"), "");
     await click("Copy address");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "chrome://extensions");
     if (fs.existsSync(chromeManifest)) {
@@ -215,6 +217,9 @@ async function testBrowser(modulePath) {
     await click("Check connection");
     await page.getByText(/Halo last heard from the extension/).waitFor();
     await page.getByText(/Last reading from Chrome/).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), false);
+    await page.getByLabel("App to connect").selectOption("perplexity");
+    await page.getByText(/keep working in Comet or the desktop app/).waitFor();
 
     await nav("Widget");
     await heading("Your widget").waitFor();
@@ -225,7 +230,7 @@ async function testBrowser(modulePath) {
     }
     await layout.selectOption("horizontal");
     await page.getByLabel("Hover card").selectOption("hovered");
-    await page.getByLabel("Usage shown on the pill").selectOption("tightest");
+    await page.getByLabel("Usage shown on the pill").selectOption("session");
     await page.getByLabel("Always on top").uncheck();
     const nextUp = page.getByRole("button", { name: "Move Gemini up", exact: true });
     await nextUp.focus();
@@ -239,6 +244,7 @@ async function testBrowser(modulePath) {
     await page.getByLabel("Accent color for Gemini").fill("#205e67");
     await save();
     assert.equal((await get("api/state")).preferences.providers.gemini.color, "#205E67");
+    assert.equal((await get("api/state")).preferences.summary, "session");
     await click("Use default");
     await save();
     assert.equal((await get("api/state")).preferences.providers.gemini.color, null);

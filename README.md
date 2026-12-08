@@ -6,7 +6,7 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 
 1. Download the Windows ZIP from [GitHub Releases](https://github.com/JaivalJ/Halo/releases/latest) and choose **Extract All**. Keep the `extension` folder next to `Halo.exe`.
 2. Open `Halo.exe`. On a fresh install, Halo opens **Connect apps** in your default browser. You can also find your app in the **App library** and click **Usage setup**. Choose one of the actions for that app to start tracking. Halo adds the app to the widget and applies the connection in the same step.
-3. For browser usage, use **One-time Chrome extension setup** the first time you use a Chrome profile. In Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Then use the app’s **Open in Chrome** action, sign in in that profile, and use **Check connection** to see when a reading arrives. For a supported CLI, use its sign-in action or reuse your existing sign-in.
+3. For browser usage, install the Halo extension once in each Chrome profile you use to sign in. Halo shows those steps when it has no extension check-in or browser reading yet. In Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select Halo’s `extension` folder. Then use the app’s **Open in Chrome** action and use **Check connection** to see when a reading arrives. For a supported CLI, use its sign-in action or reuse your existing sign-in.
 
 When upgrading, quit Halo before replacing the app files. To update an existing Chrome extension, open the Extensions page and press **Reload** on Halo after replacing its files. Then refresh the provider tabs. Your Halo settings carry over when you open the new version.
 
@@ -18,7 +18,7 @@ Right-click the widget and choose **Settings**. Halo opens the settings page in 
 
 - **Widget** shows the current order and a preview. Use the up and down arrows next to an app to reorder it.
 - **App library** lets you search for and turn on apps. Each entry shows whether usage comes from Chrome, a CLI account, an API key, or a local file. Newly enabled apps appear at the end of the widget.
-- **Display** controls the vertical, horizontal, or compact layout, the hover card, and which usage limit the pill highlights.
+- **Display** controls the layout and hover card. Choose whether the pill highlights the weekly meter, the five-hour meter when available, or the lowest remaining allowance.
 - Each app’s **Options** include its **Usage source**, **Click action**, and **Accent color**. The color applies to the widget’s usage accents and leaves the logo artwork intact. **Use default** restores the app’s standard color.
 - **Usage source** in Options controls where Halo gets readings. **Automatic** uses Halo’s default source for that app. The Chrome extension reads usage from a signed-in tab. A website shortcut can display usage from a file you provide.
 - **Click action** controls what opens when you click the widget. **Automatic** returns to an available finished Claude Code or Codex terminal session, or opens the supported Windows app and falls back to the website. Halo offers **Open Windows app** when it has a Windows launch target for that entry.
@@ -26,12 +26,12 @@ Right-click the widget and choose **Settings**. Halo opens the settings page in 
 
 ## Automatic readings
 
-- **Claude** uses a fresh Chrome reading first in Automatic, then tries the Claude Code account. If Anthropic rate limits the local source, Halo waits before retrying and honors longer provider retry delays. Claude’s browser adapter needs a session with one organization selected by the account response.
+- **Claude** uses a fresh Chrome reading first in Automatic, then tries the Claude Code account when that reading ages out or the five-hour window resets. If Anthropic rate limits the local source, Halo waits before retrying and honors longer provider retry delays. Claude’s browser adapter needs a session with one organization selected by the account response.
 - **ChatGPT / Codex** shows the usage windows OpenAI reports, using the local Codex CLI account first and signed-in Chrome as a fallback. Under **Click action**, choose the desktop app, ChatGPT web, Codex web, or the Codex CLI. If both tiles were visible in an older version, Halo keeps the Codex tile’s order and settings.
 - **Gemini** shows the five-hour and weekly meters Google reports for your plan. Open a signed-in Gemini chat or its Usage limits page to sync. Halo keeps the last readings across app restarts and flags them after an hour without a fresh browser sample.
 - **Muse** gets usage and reply status through the Chrome extension.
 - **Cursor** reads included usage and any separate model pools the signed-in dashboard returns.
-- **Perplexity** and **Mistral Le Chat** show the remaining counts returned for each feature.
+- **Perplexity** and **Mistral Le Chat** show the remaining counts returned for each feature. You can keep using Perplexity in Comet or the desktop app while Halo reads your signed-in Perplexity account in Chrome.
 - **Kimi** reads membership credit usage from the signed-in [subscription page](https://www.kimi.com/membership/subscription?tab=quota). Keep the displayed usage meter visible while it syncs. Refresh that page for a new sample when the displayed reading stays unchanged. [Kimi membership help](https://www.kimi.com/en/help/membership/membership-account-query)
 - **Grok** reads the free-tier allowance fields. Plans without those fields can use the shortcut or local-file mode.
 

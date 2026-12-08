@@ -816,6 +816,13 @@ fn apply_usage(
                 return false;
             }
             let notice = usage.browser_notice(now);
+            if status.id == "claude" && source == Source::Automatic && notice.is_none()
+                && !status.from_browser
+                && status.updated_at.zip(usage.sampled_at).is_some_and(|(current, cached)| current > cached)
+                && !providers::claude::current_browser_reading(&usage, now)
+            {
+                return false;
+            }
             if notice.is_some() && status.updated_at.zip(usage.sampled_at).is_some_and(|(current, cached)| current > cached) {
                 // The older fallback must never replace the newer reading. A full
                 // fetch can still flag it when the primary source stops updating.
@@ -1044,6 +1051,18 @@ mod refresh_tests {
         assert!(!apply_usage(&mut status, Source::Automatic, true, Ok(outdated), 10_001));
         assert_eq!(status.updated_at, Some(10_000));
         assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn an_expired_claude_session_keeps_the_newer_cli_reading() {
+        let mut status = loading("claude");
+        let local = Usage::new(None, vec![Limit::percent("Session", 25.0, Some(20_000))]);
+        assert!(apply_usage(&mut status, Source::Automatic, false, Ok(local), 10_000));
+        let browser = Usage {
+            plan: None, limits: vec![Limit::percent("Session", 90.0, Some(9_900))], sampled_at: Some(9_800),
+        };
+        assert!(!apply_usage(&mut status, Source::Automatic, true, Ok(browser), 10_001));
+        assert!(matches!(status.limits[0].reading, providers::Reading::PercentUsed(25.0)));
     }
 
     #[test]

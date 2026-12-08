@@ -50,6 +50,14 @@ impl Limit {
     pub fn percent(label: impl Into<String>, used_percent: f64, resets_at: Option<i64>) -> Self {
         Self { label: label.into(), reading: Reading::PercentUsed(used_percent), resets_at }
     }
+
+    pub fn is_session(&self) -> bool {
+        matches!(self.label.as_str(), "Session" | "5-hour")
+    }
+
+    pub fn expired(&self, now: i64) -> bool {
+        self.resets_at.is_some_and(|at| at <= now)
+    }
 }
 
 pub struct Usage {
@@ -120,7 +128,7 @@ pub fn usage_from(provider: &dyn Provider, source: crate::preferences::Source) -
     match source {
         Source::Automatic if provider.id() == "claude" => {
             let browser = cached::web("claude");
-            if browser.as_ref().is_ok_and(|usage| usage.browser_notice(crate::timefmt::now()).is_none()) {
+            if browser.as_ref().is_ok_and(|usage| claude::current_browser_reading(usage, crate::timefmt::now())) {
                 browser
             } else {
                 provider.fetch().or_else(|local| browser.map_err(|_| local))

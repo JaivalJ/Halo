@@ -133,6 +133,8 @@ select, input[type="search"], #custom-form input, .setup-key input { min-height:
 .app-connection .hint { margin: 8px 0; }
 .setup-method { margin: 13px 0; padding: 13px 15px; border: 1px solid var(--line); border-radius: 9px; }
 .setup-method h3 { font-size: 1rem; }
+.chrome-prerequisite { margin: 12px 0; padding: 10px 12px; background: #f3f1e7; border: 1px solid #e8e3cf; border-radius: 7px; }
+.chrome-prerequisite .hint { margin: 0 0 7px; }
 .setup-actions { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 9px; }
 .setup-actions button { max-width: 100%; white-space: normal; }
 .setup-actions code { font-size: .8rem; overflow-wrap: anywhere; }

@@ -27,6 +27,11 @@ pub fn has_login() -> bool {
     })
 }
 
+pub fn current_browser_reading(usage: &Usage, now: i64) -> bool {
+    usage.browser_notice(now).is_none()
+        && !usage.limits.iter().any(|limit| limit.is_session() && limit.expired(now))
+}
+
 struct Backoff {
     retry: Option<Instant>,
     strikes: u32,
@@ -129,5 +134,18 @@ mod tests {
         assert_eq!(backoff.limited(now, Some(Duration::from_secs(3300))), Duration::from_secs(3300));
         assert_eq!(backoff.limited(now, Some(Duration::ZERO)), Duration::from_secs(3600));
         assert_eq!(backoff.wait(now + Duration::from_secs(3601)), None);
+    }
+
+    #[test]
+    fn a_cached_session_expires_at_its_reset_even_when_recent() {
+        let mut usage = Usage::new(None, vec![
+            Limit::percent("Session", 80.0, Some(1200)),
+            Limit::percent("Weekly", 20.0, Some(2400)),
+        ]);
+        usage.sampled_at = Some(1100);
+        assert!(current_browser_reading(&usage, 1199));
+        assert!(!current_browser_reading(&usage, 1200));
+        usage.limits.remove(0);
+        assert!(current_browser_reading(&usage, 1200));
     }
 }

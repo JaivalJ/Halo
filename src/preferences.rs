@@ -7,7 +7,7 @@ pub enum Layout { #[default] Vertical, Horizontal, Compact }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Detail { #[default] All, Hovered }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Summary { #[default] Weekly, Tightest }
+pub enum Summary { #[default] Weekly, Session, Tightest }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Click { #[default] Automatic, Browser, Chat, Desktop, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -28,7 +28,7 @@ macro_rules! settings_values {
 }
 settings_values!(Layout, Vertical = "vertical", Horizontal = "horizontal", Compact = "compact");
 settings_values!(Detail, All = "all", Hovered = "hovered");
-settings_values!(Summary, Weekly = "weekly", Tightest = "tightest");
+settings_values!(Summary, Weekly = "weekly", Session = "session", Tightest = "tightest");
 settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop", Cli = "cli", None = "none");
 settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Api = "api", File = "file", Shortcut = "shortcut");
 
