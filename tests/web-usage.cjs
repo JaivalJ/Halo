@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -119,18 +119,41 @@ async function main() {
     assert.equal(rejected.status, 0);
     assert.deepEqual(rejected.stdout, Buffer.from([0, 0]));
 
-    function send(payload) {
+    const hostArgs = ["chrome-extension://iniinbobdkokjobaopkenhoedkmcbicb/"];
+    const hostEnv = { ...process.env, APPDATA: appdata };
+    function frame(payload) {
       const body = Buffer.from(JSON.stringify(payload));
       const header = Buffer.alloc(4);
       header.writeUInt32LE(body.length);
-      const result = spawnSync(exe, ["chrome-extension://iniinbobdkokjobaopkenhoedkmcbicb/"], {
-        input: Buffer.concat([header, body]),
-        env: { ...process.env, APPDATA: appdata },
-      });
+      return Buffer.concat([header, body]);
+    }
+    function decoded(output) {
+      assert.equal(output.readUInt32LE(), output.length - 4);
+      return JSON.parse(output.subarray(4)).ok;
+    }
+    function send(payload) {
+      const result = spawnSync(exe, hostArgs, { input: frame(payload), env: hostEnv, timeout: 6000 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stderr.toString());
-      assert.equal(result.stdout.readUInt32LE(), result.stdout.length - 4);
-      return JSON.parse(result.stdout.subarray(4)).ok;
+      return decoded(result.stdout);
+    }
+    function sendConcurrently(payload) {
+      return new Promise((resolve, reject) => {
+        const child = spawn(exe, hostArgs, { env: hostEnv, stdio: ["pipe", "pipe", "ignore"], timeout: 6000 });
+        const chunks = [];
+        child.on("error", reject);
+        child.stdin.on("error", reject);
+        child.stdout.on("data", data => chunks.push(data));
+        child.on("close", code => {
+          try {
+            assert.equal(code, 0);
+            resolve(decoded(Buffer.concat(chunks)));
+          } catch (error) {
+            reject(error);
+          }
+        });
+        child.stdin.end(frame(payload));
+      });
     }
     assert.equal(send({ action: "usage-enabled", provider: "perplexity" }), true);
     assert.equal(send({ action: "usage-enabled", provider: "cursor" }), false);
@@ -143,6 +166,14 @@ async function main() {
     assert.equal(send({ ...kimi.messages[0], action: "web-usage", provider: "kimi" }), true);
     const kimiCache = JSON.parse(fs.readFileSync(path.join(haloDir, "web-kimi.json"), "utf8"));
     assert.equal(kimiCache.limits[0].used_percent, 1.86);
+    const payloads = Array.from({ length: 8 }, (_, i) => ({
+      action: "web-usage", provider: "perplexity", limits: [{ label: "Pro search", remaining: i }],
+    }));
+    const writes = await Promise.all(payloads.map(sendConcurrently));
+    assert.ok(writes.every(Boolean), "Every simultaneous native sync should complete");
+    const latest = JSON.parse(fs.readFileSync(path.join(haloDir, "web-perplexity.json"), "utf8"));
+    assert.ok(payloads.some(payload => payload.limits[0].remaining === latest.limits[0].remaining));
+    assert.ok(!fs.readdirSync(haloDir).some(file => file.endsWith(".tmp")));
   } finally {
     fs.rmSync(appdata, { force: true, recursive: true });
   }

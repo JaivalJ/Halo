@@ -80,6 +80,7 @@ pub struct Grid {
     cell_width: f32,
     vertical: bool,
     compact: bool,
+    fit: f32,
 }
 
 impl Grid {
@@ -97,10 +98,35 @@ impl Grid {
             let cols = slots.min(max_cols);
             (cols, slots.div_ceil(cols))
         };
-        Self { cols, rows, cell_width, vertical, compact }
+        let fit = |cols, rows| {
+            let w = cols as f32 * cell_width;
+            let h = PILL_PAD * 2.0 + rows as f32 * PILL_ROW;
+            (width.max(1.0) / w).min(height.max(1.0) / h).min(1.0)
+        };
+        let mut grid = Self { cols, rows, cell_width, vertical, compact, fit: fit(cols, rows) };
+        // Rearrange only if the normal wrap can't show every tile at full scale.
+        if grid.fit < 1.0 {
+            for cols in 1..=slots {
+                let rows = slots.div_ceil(cols);
+                let scale = fit(cols, rows);
+                if scale > grid.fit {
+                    grid.cols = cols;
+                    grid.rows = rows;
+                    grid.fit = scale;
+                }
+            }
+        }
+        grid
     }
 
     pub fn size(self) -> (f32, f32) {
+        let (w, h) = self.canvas_size();
+        (w * self.fit, h * self.fit)
+    }
+
+    pub fn fit_scale(self) -> f32 { self.fit }
+
+    fn canvas_size(self) -> (f32, f32) {
         (self.cols as f32 * self.cell_width, PILL_PAD * 2.0 + self.rows as f32 * PILL_ROW)
     }
 
@@ -110,8 +136,8 @@ impl Grid {
     }
 
     pub fn index(self, x: f32, y: f32, count: usize) -> Option<usize> {
-        let col = (x / self.cell_width).floor();
-        let row = ((y - PILL_PAD) / PILL_ROW).floor();
+        let col = (x / self.fit / self.cell_width).floor();
+        let row = ((y / self.fit - PILL_PAD) / PILL_ROW).floor();
         if col < 0.0 || row < 0.0 || col >= self.cols as f32 || row >= self.rows as f32 {
             return None;
         }
@@ -126,7 +152,7 @@ fn compact_count(count: u64) -> String {
 }
 
 pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
-    let (w, h) = grid.size();
+    let (w, h) = grid.canvas_size();
     let radius = (w.min(h) - 1.0) / 2.0;
     c.round_rect(0.5, 0.5, w - 1.0, h - 1.0, radius.min(28.0), BG, BORDER);
     if st.is_empty() {
@@ -310,6 +336,24 @@ mod tests {
             }
             assert_eq!(grid.index(-1.0, 42.0, 11), None);
             assert_eq!(grid.index(24.0, 0.0, 11), None);
+        }
+    }
+
+    #[test]
+    fn the_full_catalog_fits_a_small_work_area() {
+        for layout in [Layout::Vertical, Layout::Horizontal, Layout::Compact] {
+            for (width, height) in [(320.0, 200.0), (480.0, 270.0), (1920.0, 1080.0)] {
+                for count in [1, 36, 48] {
+                    let grid = Grid::new(layout, count, width, height);
+                    let (w, h) = grid.size();
+                    assert!(w <= width + 0.001 && h <= height + 0.001, "{layout:?} needs {w} × {h}");
+                    for index in 0..count {
+                        let (x, y) = grid.cell(index);
+                        let scale = grid.fit_scale();
+                        assert_eq!(grid.index((x + 24.0) * scale, y * scale, count), Some(index));
+                    }
+                }
+            }
         }
     }
 }

@@ -180,18 +180,25 @@ fn state() -> Value {
     json!({"revision": revision(&prefs), "preferences": prefs, "catalog": catalog, "startup": crate::startup_enabled()})
 }
 
-fn update_preferences(input: Value) -> (&'static str, Value) {
-    let current = Preferences::load().to_json();
-    if input["revision"].as_str() != Some(&revision(&current)) {
-        return ("409 Conflict", json!({"error":"Settings changed in another tab. Reload before saving."}));
+fn parse_update(input: &Value, current: &Value) -> Result<Preferences, (&'static str, Value)> {
+    if input["revision"].as_str() != Some(&revision(current)) {
+        return Err(("409 Conflict", json!({"error":"Settings changed in another tab. Reload before saving."})));
     }
     let Some(value) = input.get("preferences").filter(|v| v.is_object()) else {
-        return ("400 Bad Request", json!({"error":"Settings could not be read."}));
+        return Err(("400 Bad Request", json!({"error":"Settings could not be read."})));
     };
     let updated = Preferences::parse(value.clone(), Value::Null);
     if value["custom"].as_object().is_none_or(|custom| custom.len() != updated.custom.len()) {
-        return ("400 Bad Request", json!({"error":"Check the name and URL of your custom apps."}));
+        return Err(("400 Bad Request", json!({"error":"Check the name and URL of your custom apps."})));
     }
+    Ok(updated)
+}
+
+fn update_preferences(input: Value) -> (&'static str, Value) {
+    let updated = match parse_update(&input, &Preferences::load().to_json()) {
+        Ok(updated) => updated,
+        Err(response) => return response,
+    };
     if updated.save().is_err() {
         return ("500 Internal Server Error", json!({"error":"Windows could not save Halo settings."}));
     }
@@ -236,6 +243,23 @@ mod tests {
         client.read_to_string(&mut response).unwrap();
         runner.join().unwrap();
         response
+    }
+
+    #[test]
+    fn validates_edits_without_overwriting_a_newer_revision() {
+        let original = Preferences::default().to_json();
+        let mut changed = original.clone();
+        changed["visible"] = json!(["muse", "gemini", "local-qa"]);
+        changed["layout"] = json!("compact");
+        changed["providers"]["gemini"] = json!({"color":"#286EB8", "click":"browser", "source":"file"});
+        changed["custom"]["local-qa"] = json!({"name":"QA custom app", "url":"https://example.com/"});
+        let update = json!({"revision": revision(&original), "preferences": changed});
+        let saved = parse_update(&update, &original).unwrap().to_json();
+        assert_eq!(saved, changed);
+        assert_eq!(parse_update(&update, &saved).err().unwrap().0, "409 Conflict");
+        let mut invalid = update;
+        invalid["preferences"]["custom"]["local-qa"]["url"] = json!("file:///C:/example");
+        assert_eq!(parse_update(&invalid, &original).err().unwrap().0, "400 Bad Request");
     }
 
     #[test]

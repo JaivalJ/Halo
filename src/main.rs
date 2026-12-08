@@ -443,7 +443,7 @@ unsafe fn render_pill() {
     GRID.set(Some(grid));
     let (w, h) = grid.size();
     let (pw, ph) = (px(w), px(h));
-    let canvas = gfx::Canvas::new(pw, ph, scale());
+    let canvas = gfx::Canvas::new(pw, ph, scale() * grid.fit_scale());
     ui::draw_pill(&canvas, &shown, grid, prefs.summary);
     drop(st);
     let x = x.min(wa.right - pw).max(wa.left);
@@ -585,26 +585,28 @@ unsafe fn open_provider(id: &str) {
     let click = PREFS.lock().unwrap().provider(id).click;
     if click == Click::None { return; }
     let Some(row) = STATE.lock().unwrap().iter().position(|p| p.id == id) else { return };
-    while click == Click::Automatic {
-        let newest = STATE.lock().unwrap()[row].done.iter().max_by_key(|i| i.at).cloned();
-        let Some(item) = newest else { break };
-        if !item.cli {
-            break; // app chat: opening the app below shows it (and clears it)
-        }
-        let w = item.hwnd as HWND;
-        if item.hwnd != 0 && IsWindow(w) != 0 {
-            if IsIconic(w) != 0 {
-                ShowWindow(w, SW_RESTORE);
+    if click == Click::Automatic {
+        loop {
+            let newest = STATE.lock().unwrap()[row].done.iter().max_by_key(|i| i.at).cloned();
+            let Some(item) = newest else { break };
+            if !item.cli {
+                break; // app chat: opening the app below shows it (and clears it)
             }
-            SetForegroundWindow(w);
-            return;
+            let w = item.hwnd as HWND;
+            if item.hwnd != 0 && IsWindow(w) != 0 {
+                if IsIconic(w) != 0 {
+                    ShowWindow(w, SW_RESTORE);
+                }
+                SetForegroundWindow(w);
+                return;
+            }
+            // Its terminal is gone: nothing left to show.
+            let mut st = STATE.lock().unwrap();
+            activity::remove_item(&mut st, row, &item.key);
+            activity::save(&st);
+            drop(st);
+            render_pill();
         }
-        // Its terminal is gone: nothing left to show.
-        let mut st = STATE.lock().unwrap();
-        activity::remove_item(&mut st, row, &item.key);
-        activity::save(&st);
-        drop(st);
-        render_pill();
     }
     if launch::provider(id).is_err() {
         launch::message("Halo could not open this app.");
@@ -784,42 +786,58 @@ fn fetch_usage(browser_only: bool) {
         for (id, source, result) in results {
             if !current.enabled(id) || current.provider(id).source != source { continue; }
             let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
-            match result {
-                Ok(u) => {
-                    // Browser sync updates the caches without repeating network requests.
-                    // In Automatic, a good local Codex reading still outranks its web fallback.
-                    if browser_only && id == "codex" && source == Source::Automatic
-                        && !status.from_browser && status.updated_at.is_some() && status.error.is_none() {
-                        continue;
-                    }
-                    let now = timefmt::now();
-                    let notice = u.browser_notice(now);
-                    let from_browser = u.sampled_at.is_some();
-                    let updated_at = (!u.limits.is_empty()).then_some(u.sampled_at.unwrap_or(now));
-                    if (status.from_browser, status.updated_at, &status.error, &status.plan, &status.limits)
-                        == (from_browser, updated_at, &notice, &u.plan, &u.limits) {
-                        continue;
-                    }
-                    status.error = notice;
-                    status.plan = u.plan;
-                    status.limits = u.limits;
-                    status.open_only = status.limits.is_empty();
-                    status.updated_at = updated_at;
-                    status.from_browser = from_browser;
-                    changed = true;
-                }
-                // A failed browser read is incidental to the other provider's cache write.
-                Err(e) if !browser_only && status.error.as_ref() != Some(&e) => {
-                    status.error = Some(e);
-                    changed = true;
-                }
-                Err(_) => {}
-            }
+            changed |= apply_usage(status, source, browser_only, result, timefmt::now());
         }
         changed
     };
     if changed {
         unsafe { PostMessageW(pill_hwnd(), WM_APP_DATA, 0, 0) };
+    }
+}
+
+fn apply_usage(
+    status: &mut Status,
+    source: Source,
+    browser_only: bool,
+    result: Result<providers::Usage, String>,
+    now: i64,
+) -> bool {
+    match result {
+        Ok(usage) => {
+            if browser_only && status.id == "codex" && source == Source::Automatic
+                && !status.from_browser && status.updated_at.is_some() && status.error.is_none()
+            {
+                return false;
+            }
+            let notice = usage.browser_notice(now);
+            if notice.is_some() && status.updated_at.zip(usage.sampled_at).is_some_and(|(current, cached)| current > cached) {
+                // The older fallback must never replace the newer reading. A full
+                // fetch can still flag it when the primary source stops updating.
+                if browser_only || status.error == notice { return false; }
+                status.error = notice;
+                return true;
+            }
+            let from_browser = usage.sampled_at.is_some();
+            let open_only = usage.limits.is_empty();
+            let updated_at = (!open_only).then_some(usage.sampled_at.unwrap_or(now));
+            if (status.from_browser, status.updated_at, status.open_only, &status.error, &status.plan, &status.limits)
+                == (from_browser, updated_at, open_only, &notice, &usage.plan, &usage.limits)
+            {
+                return false;
+            }
+            status.error = notice;
+            status.plan = usage.plan;
+            status.limits = usage.limits;
+            status.open_only = open_only;
+            status.updated_at = updated_at;
+            status.from_browser = from_browser;
+            true
+        }
+        Err(error) if !browser_only && status.error.as_ref() != Some(&error) => {
+            status.error = Some(error);
+            true
+        }
+        Err(_) => false,
     }
 }
 
@@ -986,5 +1004,66 @@ fn set_startup(on: bool) {
             RegDeleteValueW(key, name.as_ptr());
         }
         RegCloseKey(key);
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+    use providers::{Icon, Limit, Usage};
+
+    fn loading(id: &str) -> Status {
+        Status {
+            id: id.into(), name: id.into(), color: 0, icon: Icon::Letter('T'), custom: false,
+            plan: None, limits: vec![], error: None, updated_at: None, from_browser: false,
+            open_only: false, done: vec![],
+        }
+    }
+
+    #[test]
+    fn shortcut_mode_finishes_loading_on_a_cold_start() {
+        let mut status = loading("gemini");
+        assert!(apply_usage(&mut status, Source::Shortcut, false, Ok(Usage::new(None, vec![])), 10_000));
+        assert!(status.open_only);
+    }
+
+    #[test]
+    fn browser_writes_do_not_replace_fresh_claude_usage_with_stale_data() {
+        let mut status = loading("claude");
+        let fresh = Usage::new(None, vec![Limit::percent("Session", 25.0, None)]);
+        assert!(apply_usage(&mut status, Source::Automatic, false, Ok(fresh), 10_000));
+        let outdated = Usage {
+            plan: None, limits: vec![Limit::percent("Session", 90.0, None)], sampled_at: Some(6000),
+        };
+        assert!(!apply_usage(&mut status, Source::Automatic, true, Ok(outdated), 10_001));
+        assert_eq!(status.updated_at, Some(10_000));
+        assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn full_poll_keeps_a_newer_meter_and_flags_an_outdated_fallback() {
+        let mut status = loading("claude");
+        let current = Usage::new(None, vec![Limit::percent("Session", 25.0, None)]);
+        assert!(apply_usage(&mut status, Source::Automatic, false, Ok(current), 10_000));
+        let fallback = Usage {
+            plan: None, limits: vec![Limit::percent("Session", 90.0, None)], sampled_at: Some(6000),
+        };
+        assert!(apply_usage(&mut status, Source::Automatic, false, Ok(fallback), 10_001));
+        assert!(matches!(status.limits[0].reading, providers::Reading::PercentUsed(25.0)));
+        assert_eq!(status.updated_at, Some(10_000));
+        assert!(status.error.is_some());
+    }
+
+    #[test]
+    fn a_cached_reading_is_shown_on_startup_and_a_fresh_sample_clears_the_notice() {
+        let mut status = loading("claude");
+        let sample = |at, used| Usage {
+            plan: None, limits: vec![Limit::percent("Session", used, None)], sampled_at: Some(at),
+        };
+        assert!(apply_usage(&mut status, Source::Automatic, false, Ok(sample(6000, 90.0)), 10_000));
+        assert!(status.error.is_some());
+        assert!(apply_usage(&mut status, Source::Automatic, true, Ok(sample(10_001, 20.0)), 10_001));
+        assert!(status.error.is_none());
+        assert_eq!(status.updated_at, Some(10_001));
     }
 }
