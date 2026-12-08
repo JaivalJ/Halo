@@ -152,7 +152,7 @@ function providerOptions(app, dot) {
     if (source === "file") {
       sourceNote.textContent = "Reading file: %APPDATA%\\Halo\\usage\\" + app.id + ".json";
     } else if ((source === "api" || source === "automatic") && app.api_key) {
-      sourceNote.textContent = "Uses " + app.api_key + " from your Windows environment.";
+      sourceNote.textContent = "Add or replace your provider key in Usage setup.";
     } else if (source === "browser" || (source === "automatic" && app.sources.includes("browser"))) {
       sourceNote.textContent = "Halo’s extension reads usage from your signed-in Chrome tab. See Usage setup for instructions.";
       if (source === "automatic" && app.id === "claude") sourceNote.textContent += " Halo can fall back to the local Claude Code account.";
@@ -448,13 +448,30 @@ function renderInstructions() {
   }
 
   if (app.api_key) {
-    const card = connectionCard("Use a " + app.name + " API key", "Create a key in your provider account. Add it to your Windows user environment as shown below, then reopen Halo.");
+    const card = connectionCard("Connect " + app.name, "Get an API key from your provider account and paste it here. Windows protects the key on this PC.");
     const state = make("p", "reading-note");
     state.id = "api-reading";
+    const form = make("form", "setup-key");
+    const key = make("input", "");
+    key.id = "setup-key";
+    key.type = "password";
+    key.autocomplete = "off";
+    key.spellcheck = false;
+    key.maxLength = 2048;
+    const label = make("label", "field", "API key");
+    label.htmlFor = key.id;
+    label.append(key);
     const actions = make("div", "setup-actions");
-    if (app.url) actions.append(connectionLink("Open " + app.name, app.url));
-    actions.append(make("code", "", app.api_key), connectionButton("Use my API key", app, "api"));
-    card.append(state, actions);
+    if (app.key_page || app.url) actions.append(connectionLink("Get an API key", app.key_page || app.url));
+    const connect = make("button", "primary", "Connect with API key");
+    connect.type = "submit";
+    actions.append(connect);
+    form.append(label, actions);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (await connectApp(app, "api", key.value.trim() || undefined)) key.value = "";
+    });
+    card.append(state, form);
     box.append(card);
   }
 
@@ -528,15 +545,15 @@ async function checkConnection(refresh = false) {
   }
 }
 
-async function connectApp(app, method) {
-  if (saving) return;
+async function connectApp(app, method, key) {
+  if (saving) return false;
   saving = true;
   $("workspace").inert = true;
   $("save").disabled = true;
   $("discard").disabled = true;
   const result = $("setup-result");
   try {
-    const data = await request("api/connect", { id: app.id, method, revision });
+    const data = await request("api/connect", { id: app.id, method, revision, key });
     revision = data.revision;
     if (dirty) {
       if (!prefs.visible.includes(app.id)) prefs.visible.push(app.id);
@@ -555,17 +572,17 @@ async function connectApp(app, method) {
         : data.opened === false ? "Open the terminal and run " + setup.cli[app.id].command + " to sign in."
           : "Halo is tracking " + app.name + " with your CLI sign-in.";
     } else if (method === "api") {
-      result.textContent = setup.api[app.id]
-        ? "Halo is using your API key to read " + app.name + " usage."
-        : "Halo will read usage when the API key is available.";
+      result.textContent = "Halo is using your API key to check " + app.name + " usage.";
     } else if (method === "file") {
       result.textContent = "Halo will read usage from the file shown above.";
     } else {
       result.textContent = app.name + " shortcut added to your widget.";
     }
     void checkConnection();
+    return true;
   } catch (error) {
     result.textContent = error.message;
+    return false;
   } finally {
     saving = false;
     $("workspace").inert = false;

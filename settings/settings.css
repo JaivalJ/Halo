@@ -73,7 +73,7 @@ fieldset { margin: 0; border: 0; min-width: 0; }
 .widget-settings legend { padding: 13px 0 0; font-weight: 700; font-size: 1.05rem; }
 .field { display: flex; flex-direction: column; gap: 4px; margin: 9px 0; color: var(--secondary); font-size: .82rem; }
 .field label { font-weight: 600; }
-select, input[type="search"], #custom-form input { min-height: 37px; padding: 6px 9px; border: 1px solid #d4d6e8; border-radius: 7px; background: #fff; font-size: .87rem; }
+select, input[type="search"], #custom-form input, .setup-key input { min-height: 37px; padding: 6px 9px; border: 1px solid #d4d6e8; border-radius: 7px; background: #fff; font-size: .87rem; }
 .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: .86rem; font-weight: 600; }
 .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .startup-setting { margin-top: 17px; padding-top: 7px; border-top: 1px solid var(--line); }

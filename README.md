@@ -39,7 +39,7 @@ Browser adapters sync from signed-in pages using the existing session. Account q
 
 ## Track a paid account or API balance
 
-Turn on the provider under **Settings → App library**. In Windows, search for **Edit environment variables for your account**, add the named user variable with your own provider key, then quit and reopen Halo. Under the app’s **Options**, choose **Automatic** or **API key** as its usage source. Halo uses the key for read-only HTTPS requests to the provider, with no key stored in Halo’s settings or sent through the extension.
+Find the provider under **Settings → App library → Usage setup**. Follow its key link, paste a provider key into Halo, then click **Connect with API key**. Windows encrypts the saved key for your account. Halo sends it only to the provider’s read-only usage endpoint. Existing keys supplied through Windows environment variables still work.
 
 - **DeepSeek API** uses `DEEPSEEK_API_KEY` for its prepaid USD or CNY balance. The separate **DeepSeek** tile opens the chat product. [DeepSeek balance API](https://api-docs.deepseek.com/api/get-user-balance/)
 - **Kimi Code** uses `KIMI_CODE_API_KEY` for reported five-hour, weekly, and membership credit pools. International is the default. Set `KIMI_CODE_REGION` to `cn` for a China-region key. [Kimi Code account types](https://www.kimi.com/en/help/kimi-code/faq) · [Quota schemas](https://github.com/steipete/CodexBar/blob/main/docs/kimi.md)
@@ -71,7 +71,7 @@ Use **App library → Add custom app** to add a website shortcut. Custom apps al
 
 ## Data and build
 
-Halo stores preferences and quota readings under `%APPDATA%\Halo`. Browser adapters send only the quota fields to the local widget. Login files and session values stay local except when Halo sends the relevant credentials to their issuing provider for the usage request. Halo has no telemetry server.
+Halo stores preferences and quota readings under `%APPDATA%\Halo`. API keys supplied in Usage setup are encrypted separately from preferences. Browser adapters send only the quota fields to the local widget. Login files and session values stay local except when Halo sends the relevant credentials to their issuing provider for the usage request. Halo has no telemetry server.
 
 The widget keeps browser launches, API polling, and the temporary settings server in separate processes that exit when their work finishes. Browser updates refresh local readings without repeating API requests.
 

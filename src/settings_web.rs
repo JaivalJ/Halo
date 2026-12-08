@@ -187,6 +187,7 @@ fn state() -> Value {
             "logo": providers::brands::index(p.id()), "command": catalog::command(p.id()),
             "url": p.open().url,
             "api_key": providers::accounts::key_name(p.id()),
+            "key_page": providers::accounts::key_page(p.id()),
             "desktop": p.open().app_id.is_some(), "cli": catalog::command(p.id()).is_some(),
         })
     }).collect();
@@ -237,9 +238,8 @@ fn setup_state() -> Value {
         Some((id.into(), json!({"command":command, "signed_in":signed_in})))
     }).collect();
     let api: serde_json::Map<_, _> = catalog::SERVICES.iter().filter_map(|app| {
-        let key = providers::accounts::key_name(app.id)?;
-        let available = std::env::var(key).is_ok_and(|value| !value.trim().is_empty());
-        Some((app.id.into(), json!(available)))
+        providers::accounts::key_name(app.id)?;
+        Some((app.id.into(), json!(providers::accounts::has_key(app.id))))
     }).collect();
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
@@ -317,6 +317,18 @@ fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
     let Some(source) = method else {
         return ("400 Bad Request", json!({"error":"That app uses a different connection method."}));
     };
+    if source == Source::Api {
+        if let Some(key) = input["key"].as_str() {
+            use providers::accounts::KeyError;
+            match providers::accounts::save_key(id, key) {
+                Ok(()) => {}
+                Err(KeyError::Invalid) => return ("400 Bad Request", json!({"error":"Paste a valid API key for this provider."})),
+                Err(KeyError::Storage) => return ("500 Internal Server Error", json!({"error":"Windows could not protect the API key."})),
+            }
+        } else if !providers::accounts::has_key(id) {
+            return ("400 Bad Request", json!({"error":"Paste the API key from the provider’s account page."}));
+        }
+    }
     if !prefs.enabled(id) { prefs.visible.push(id.into()); }
     prefs.providers.entry(id.into()).or_default().source = source;
     let preferences = prefs.to_json();

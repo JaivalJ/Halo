@@ -1,8 +1,15 @@
 //! Opt-in balance and quota requests using the account owner's API key.
 
-use super::{Currency, Limit, Reading, Usage};
+use super::{browser_data_file, Currency, Limit, Reading, Usage};
 use crate::{http, timefmt};
 use serde_json::Value;
+use std::io;
+use std::path::PathBuf;
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
 
 struct Account {
     host: &'static str,
@@ -36,6 +43,76 @@ pub fn key_name(id: &str) -> Option<&'static str> {
     account(id).map(|account| account.key)
 }
 
+pub fn key_page(id: &str) -> Option<&'static str> {
+    match id {
+        "poe" => Some("https://poe.com/api/keys"),
+        "deepseek-api" => Some("https://platform.deepseek.com/api_keys"),
+        "openrouter" => Some("https://openrouter.ai/settings/management-keys"),
+        "elevenlabs" => Some("https://elevenlabs.io/docs/help-center/technical/how-do-i-authorize-myself-using-an-api-key"),
+        "kimi-code" => Some("https://www.kimi.com/code/docs/en/kimi-code/faq.html"),
+        _ => None,
+    }
+}
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 2048 && key.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+fn key_file(id: &str) -> PathBuf {
+    browser_data_file("account-keys").join(format!("{id}.bin"))
+}
+
+fn protect(data: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr().cast_mut() };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
+    unsafe {
+        let result = if encrypt {
+            CryptProtectData(&input, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        } else {
+            CryptUnprotectData(&input, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        };
+        if result == 0 { return Err(io::Error::last_os_error()); }
+        if output.pbData.is_null() { return Err(io::Error::other("Empty protected data")); }
+        let buffer = std::slice::from_raw_parts_mut(output.pbData, output.cbData as usize);
+        let value = buffer.to_vec();
+        if !encrypt { buffer.fill(0); }
+        LocalFree(output.pbData.cast());
+        Ok(value)
+    }
+}
+
+#[derive(Debug)]
+pub enum KeyError { Invalid, Storage }
+
+pub fn save_key(id: &str, key: &str) -> Result<(), KeyError> {
+    let key = key.trim();
+    if !supports(id) || !valid_key(key) { return Err(KeyError::Invalid); }
+    let saved = protect(key.as_bytes(), true).map_err(|_| KeyError::Storage)?;
+    let path = key_file(id);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|_| KeyError::Storage)?;
+    }
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    if std::fs::write(&temporary, saved).and_then(|()| std::fs::rename(&temporary, &path)).is_err() {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(KeyError::Storage);
+    }
+    Ok(())
+}
+
+fn read_key(id: &str, environment: &str) -> Option<String> {
+    let saved = std::fs::read(key_file(id)).ok()
+        .filter(|bytes| bytes.len() <= 16 * 1024)
+        .and_then(|bytes| protect(&bytes, false).ok())
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .filter(|key| valid_key(key));
+    saved.or_else(|| std::env::var(environment).ok().filter(|key| valid_key(key.trim())))
+}
+
+pub fn has_key(id: &str) -> bool {
+    key_name(id).is_some_and(|name| read_key(id, name).is_some())
+}
+
 pub fn serves(host: &str, path: &str) -> bool {
     if matches!((host, path), ("api.kimi.com", "/coding/v1/usages") | ("api.minimaxi.com", "/v1/token_plan/remains")) {
         return true;
@@ -46,14 +123,8 @@ pub fn serves(host: &str, path: &str) -> bool {
 
 pub fn fetch(id: &str) -> Result<Usage, String> {
     let account = account(id).ok_or("API source unavailable")?;
-    let key = std::env::var(account.key).unwrap_or_default();
+    let key = read_key(id, account.key).ok_or("Add an API key in Usage setup")?;
     let key = key.trim();
-    if key.is_empty() {
-        return Err(format!("Set {} and restart Halo", account.key));
-    }
-    if !key.bytes().all(|byte| byte.is_ascii_graphic()) {
-        return Err(format!("Check {}", account.key));
-    }
     let host = match id {
         "kimi-code" if std::env::var("KIMI_CODE_REGION").as_deref() == Ok("cn") => "api.kimi.com",
         "minimax" if std::env::var("MINIMAX_REGION").as_deref() == Ok("cn") => "api.minimaxi.com",
@@ -66,7 +137,7 @@ pub fn fetch(id: &str) -> Result<Usage, String> {
     };
     let body = http::get(host, account.path, &[(header, &authorization), ("Accept", "application/json")])
         .map_err(|error| match error {
-            http::Error::Status(401 | 403) => format!("Check {} and plan access", account.key),
+            http::Error::Status(401 | 403) => "Check the API key and plan access in Usage setup".into(),
             http::Error::RateLimited(_) => "Rate limited, retrying later".into(),
             http::Error::Status(code) => format!("Provider returned HTTP {code}"),
             http::Error::Network => "Could not reach provider".into(),
