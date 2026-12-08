@@ -65,6 +65,7 @@ async function runContentScript(html, {
 function loadMuseBridge(runtime) {
   let listener;
   const warnings = [];
+  const pageMessages = [];
   const window = {
     addEventListener(type, handler) { assert.equal(type, "message"); listener = handler; },
     removeEventListener(type, handler) {
@@ -72,6 +73,7 @@ function loadMuseBridge(runtime) {
       assert.equal(handler, listener);
       listener = undefined;
     },
+    postMessage(message, origin) { pageMessages.push([message.__halo, origin]); },
   };
   vm.runInNewContext(source("bridge.js"), {
     window,
@@ -81,10 +83,50 @@ function loadMuseBridge(runtime) {
   return {
     get listening() { return Boolean(listener); },
     warnings,
+    pageMessages,
     async emit(data, origin = "https://muse.ai") {
       await listener?.({ source: window, origin, data });
     },
   };
+}
+
+async function testMusePageDisconnect() {
+  const window = new EventTarget();
+  const document = new EventTarget();
+  const intervals = new Map();
+  const messages = [];
+  let nextTimer = 0;
+  let unsubscribed = false;
+  let completeQuery;
+  const query = {
+    queryKey: ["subscription", "agreement"],
+    options: { queryFn() {} },
+  };
+  const client = {
+    getQueryCache: () => ({
+      getAll: () => [query],
+      subscribe: () => () => { unsubscribed = true; },
+    }),
+    fetchQuery: () => new Promise(resolve => { completeQuery = resolve; }),
+  };
+  document.getElementById = () => null;
+  document.body = { children: [], __reactContainer$test: { memoizedProps: { client } } };
+  window.postMessage = message => messages.push(message);
+  vm.runInNewContext(source("page.js"), {
+    AbortController, window, document, location: new URL("https://muse.ai/?__pwa=1"),
+    setInterval(callback, ms) { intervals.set(++nextTimer, { callback, ms }); return nextTimer; },
+    clearInterval(timer) { intervals.delete(timer); },
+  });
+  assert.equal(intervals.size, 3);
+  [...intervals.values()].find(timer => timer.ms === 3000).callback();
+  const signal = new Event("message");
+  Object.assign(signal, { source: window, origin: "https://muse.ai", data: { __halo: "muse-disconnect" } });
+  window.dispatchEvent(signal);
+  assert.equal(intervals.size, 0);
+  assert.equal(unsubscribed, true);
+  completeQuery({ usage: { percentUsed: 10 } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(messages, []);
 }
 
 async function main() {
@@ -127,6 +169,9 @@ async function main() {
     five_hour: { used_percent: 0, resets_at: new Date(2026, 11, 8, 3, 22).getTime() / 1000 },
     weekly: { used_percent: 9, resets_at: new Date(2026, 11, 12, 21, 22).getTime() / 1000 },
   } }]);
+  const usageTab = await runContentScript(html, { page: "/u/2/usage", rows: ["Current usage\n80% used"] });
+  assert.deepEqual(usageTab.requests, [{ url: origin + "/u/2/usage", credentials: "same-origin" }]);
+  assert.deepEqual(usageTab.messages, [{ type: "gemini-usage", usage }]);
 
   let listener;
   const nativeMessages = [];
@@ -173,6 +218,7 @@ async function main() {
   await bridge.emit(oldMusePage);
   assert.equal(bridge.listening, false);
   assert.deepEqual(bridge.warnings, []);
+  assert.deepEqual(bridge.pageMessages, [["muse-disconnect", "https://muse.ai"]]);
   const disconnected = loadMuseBridge({
     id: "halo",
     sendMessage: async () => { throw new Error("Extension context invalidated."); },
@@ -180,6 +226,15 @@ async function main() {
   await disconnected.emit(oldMusePage);
   assert.equal(disconnected.listening, false);
   assert.deepEqual(disconnected.warnings, []);
+  assert.deepEqual(disconnected.pageMessages, [["muse-disconnect", "https://muse.ai"]]);
+  const synchronous = loadMuseBridge({
+    get id() { throw new Error("Extension context invalidated."); },
+  });
+  await synchronous.emit(oldMusePage);
+  assert.equal(synchronous.listening, false);
+  assert.deepEqual(synchronous.warnings, []);
+  assert.deepEqual(synchronous.pageMessages, [["muse-disconnect", "https://muse.ai"]]);
+  await testMusePageDisconnect();
 
   const testRoot = fs.realpathSync(os.tmpdir());
   const appdata = fs.mkdtempSync(path.join(testRoot, "halo-gemini-test-"));

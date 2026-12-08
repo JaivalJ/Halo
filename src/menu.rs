@@ -77,6 +77,7 @@ pub unsafe fn add_to(menu: HMENU, st: &[Status], prefs: &Preferences) -> Vec<Act
                     Source::Automatic => "Automatic",
                     Source::Local => "Local CLI account",
                     Source::Browser => "Signed-in Chrome tab",
+                    Source::Api => "API key",
                     Source::File => "Local usage file",
                     Source::Shortcut => "Shortcut only",
                 };

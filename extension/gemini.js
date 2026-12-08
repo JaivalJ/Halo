@@ -8,6 +8,7 @@
   let pending = false;
   let lastVisibleReading;
   let visiblePending = false;
+  let networkPath;
 
   function usagePath() {
     const account = /^\/u\/(\d+)(?:\/|$)/.exec(location.pathname)?.[1]
@@ -104,10 +105,11 @@
   }
 
   async function syncVisibleUsage() {
-    if (visiblePending || document.visibilityState !== "visible" || !isUsagePage()) return;
+    const path = usagePath();
+    if (pending || visiblePending || path === networkPath || document.visibilityState !== "visible" || !isUsagePage()) return;
     const usage = readVisibleUsage();
     if (!usage) return;
-    const reading = JSON.stringify(usage);
+    const reading = JSON.stringify([path, usage]);
     if (reading === lastVisibleReading) return;
     visiblePending = true;
     try {
@@ -121,27 +123,31 @@
   }
 
   async function refresh() {
-    if (isUsagePage()) return syncVisibleUsage();
-    if (pending || !isActive()) return;
+    if (pending || visiblePending) return;
+    if (!isActive()) return syncVisibleUsage();
     const path = usagePath();
     if (lastAttempt?.path === path && Date.now() - lastAttempt.at < 15_000) return;
     pending = true;
     lastAttempt = { path, at: Date.now() };
+    networkPath = undefined;
     try {
       const response = await fetch(new URL(path, location.origin), {
         credentials: "same-origin",
+        redirect: "error",
         cache: "no-store",
         signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok || new URL(response.url).origin !== location.origin) return;
       const usage = readUsage(await response.text());
       if (usage && isActive() && path === usagePath()) {
-        await chrome.runtime.sendMessage({ type: "gemini-usage", usage });
+        const reply = await chrome.runtime.sendMessage({ type: "gemini-usage", usage });
+        if (reply?.ok) networkPath = path;
       }
     } catch {
       // Retry on focus or the next interval. Keep Halo's last successful reading.
     } finally {
       pending = false;
+      if (networkPath !== path) void syncVisibleUsage();
     }
   }
 

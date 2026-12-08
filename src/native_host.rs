@@ -62,7 +62,7 @@ fn save(v: &Value) -> bool {
     }
     if v["action"].as_str() == Some("web-usage") {
         let id = v["provider"].as_str().unwrap_or_default();
-        if !matches!(id, "claude" | "codex" | "cursor" | "perplexity" | "grok" | "le-chat")
+        if !crate::providers::has_web_usage(id)
             || !crate::preferences::allows_browser(id, &crate::preferences::Preferences::load()) {
             return false;
         }
@@ -81,6 +81,9 @@ fn save(v: &Value) -> bool {
             .filter(|s| s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || " .,".contains(c)))
             .map(String::from)
     };
+    if percent("weekly_used_percent").is_none() && percent("extra_used_percent").is_none() {
+        return false;
+    }
     let data = json!({
         "updated_at": crate::timefmt::now(),
         "plan": label("plan"),

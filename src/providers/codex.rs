@@ -51,10 +51,7 @@ impl Provider for Codex {
         if limits.is_empty() {
             return Err("No usage data".into());
         }
-        Ok(Usage {
-            plan: j["plan_type"].as_str().map(String::from),
-            limits,
-        })
+        Ok(Usage::new(j["plan_type"].as_str().map(String::from), limits))
     }
 }
 

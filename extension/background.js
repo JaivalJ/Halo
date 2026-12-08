@@ -8,6 +8,7 @@ const webProviders = new Map([
   ["https://perplexity.ai", "perplexity"],
   ["https://grok.com", "grok"],
   ["https://chat.mistral.ai", "le-chat"],
+  ["https://www.kimi.com", "kimi"],
 ]);
 // Chrome wakes this worker only when a message arrives and puts it back to sleep right after.
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
@@ -19,7 +20,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   } else if (provider && sender.frameId === 0 && msg.type === "web-usage") {
     out = { action: "web-usage", provider, plan: msg.plan, limits: msg.limits };
   }
-  if (sender.origin === "https://muse.ai") {
+  if (sender.origin === "https://muse.ai" && sender.frameId === 0) {
     if (msg.type === "muse-usage" && msg.usage) {
       out = {
         plan: msg.usage.plan,

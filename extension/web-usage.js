@@ -10,11 +10,13 @@
     "www.perplexity.ai": perplexity,
     "grok.com": grok,
     "chat.mistral.ai": mistral,
+    "www.kimi.com": kimi,
   };
   const read = parsers[location.hostname];
   if (!read) return;
   let fetching = false;
   let lastAttempt = 0;
+  let lastKimiReading;
 
   async function get(path, headers = {}, body) {
     const response = await fetch(new URL(path, location.origin), {
@@ -152,6 +154,35 @@
     return { limits };
   }
 
+  function kimi() {
+    if (location.pathname.replace(/\/$/, "") !== "/membership/subscription") return null;
+    const candidates = new Map();
+    // Match the subscription meter's own label and details control in the same card.
+    // A percentage elsewhere on the page can describe an individual task or an offer.
+    for (const element of document.querySelectorAll("span, p, div, label")) {
+      const text = element.innerText?.trim();
+      if (!/^(usage|credit usage|使用量)$/i.test(text ?? "") || element.childElementCount) continue;
+      let card = element.parentElement;
+      for (let depth = 0; card && depth < 6; depth++, card = card.parentElement) {
+        const text = card.innerText ?? "";
+        if (text.length > 450) break;
+        if (!/(view details|usage details|查看明细)/i.test(text)) continue;
+        const percents = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)];
+        if (percents.length === 1) {
+          const used = Number(percents[0][1].replace(",", "."));
+          if (used <= 100) {
+            candidates.set(card, {
+              label: "Membership credits", used_percent: used,
+            });
+          }
+        }
+        break;
+      }
+    }
+    if (candidates.size !== 1) return null;
+    return { limits: [...candidates.values()] };
+  }
+
   async function refresh() {
     if (fetching || document.visibilityState !== "visible" || Date.now() - lastAttempt < 15_000) return;
     fetching = true;
@@ -160,7 +191,10 @@
       if (!(await chrome.runtime.sendMessage({ type: "usage-enabled" }))?.ok) return;
       const usage = await read();
       if (usage?.limits.length && document.visibilityState === "visible") {
-        await chrome.runtime.sendMessage({ type: "web-usage", limits: usage.limits, plan: usage.plan });
+        const reading = read === kimi ? JSON.stringify(usage) : undefined;
+        if (reading !== undefined && reading === lastKimiReading) return;
+        const reply = await chrome.runtime.sendMessage({ type: "web-usage", limits: usage.limits, plan: usage.plan });
+        if (reply?.ok) lastKimiReading = reading;
       }
     } catch {
       // A failed request leaves the last successful reading in Halo.
@@ -171,6 +205,14 @@
 
   window.addEventListener("focus", refresh);
   document.addEventListener("visibilitychange", refresh);
+  if (read === kimi) {
+    let renderTimer;
+    const observer = new MutationObserver(() => {
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(refresh, 15_000);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
   setInterval(refresh, interval);
   void refresh();
 })();

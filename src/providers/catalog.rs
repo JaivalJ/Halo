@@ -24,7 +24,11 @@ pub const SERVICES: &[Entry] = &[
     entry!("grok", "Grok", "Chat and research", "https://grok.com/", 'G'),
     entry!("le-chat", "Mistral Le Chat", "Chat and research", "https://chat.mistral.ai/", 'M'),
     entry!("deepseek", "DeepSeek", "Chat and research", "https://chat.deepseek.com/", 'D'),
-    entry!("kimi", "Kimi", "Chat and research", "https://www.kimi.com/", 'K'),
+    entry!("deepseek-api", "DeepSeek API", "APIs and models", "https://platform.deepseek.com/usage", 'D'),
+    entry!("kimi", "Kimi", "Chat and research", "https://www.kimi.com/membership/subscription?tab=quota", 'K'),
+    entry!("kimi-code", "Kimi Code", "Coding", "https://www.kimi.com/code", 'K'),
+    entry!("zai", "Z.ai Coding Plan", "Coding", "https://z.ai/manage-apikey/subscription", 'Z'),
+    entry!("minimax", "MiniMax Token Plan", "Coding", "https://platform.minimax.io/console/usage", 'M'),
     entry!("qwen", "Qwen", "Chat and research", "https://chat.qwen.ai/", 'Q'),
     entry!("meta-ai", "Meta AI", "Chat and research", "https://www.meta.ai/", 'M'),
     entry!("notebooklm", "NotebookLM", "Chat and research", "https://notebooklm.google.com/", 'N'),
@@ -44,7 +48,7 @@ pub const SERVICES: &[Entry] = &[
     entry!("midjourney", "Midjourney", "Build and create", "https://www.midjourney.com/", 'M'),
     entry!("runway", "Runway", "Build and create", "https://app.runwayml.com/", 'R'),
     entry!("elevenlabs", "ElevenLabs", "Build and create", "https://elevenlabs.io/", 'E'),
-    entry!("openrouter", "OpenRouter", "Build and create", "https://openrouter.ai/activity", 'O'),
+    entry!("openrouter", "OpenRouter", "APIs and models", "https://openrouter.ai/settings/credits", 'O'),
     entry!("ollama", "Ollama", "Coding", "https://ollama.com/", 'O'),
 ];
 
@@ -60,6 +64,7 @@ pub fn command(id: &str) -> Option<&'static str> {
         "cursor" => Some("agent"),
         "kiro" => Some("kiro-cli chat"),
         "opencode" => Some("opencode"),
+        "kimi-code" => Some("kimi"),
         "ollama" => Some("ollama"),
         _ => None,
     }
@@ -76,6 +81,10 @@ impl Provider for CatalogProvider {
         OpenTarget { app_id: self.0.app, url: Some(self.0.url) }
     }
     fn fetch(&self) -> Result<Usage, String> {
-        super::cached::web(self.id())
+        if super::accounts::supports(self.id()) {
+            super::accounts::fetch(self.id())
+        } else {
+            super::cached::web(self.id())
+        }
     }
 }

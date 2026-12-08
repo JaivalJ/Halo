@@ -1,11 +1,10 @@
-//! Muse (Meta) usage, shown as the user's Muse agent "Atlas".
+//! Muse (Meta) usage from the signed-in browser.
 //!
 //! Muse has no login file or public API, so a small Chrome extension (in `extension/`)
 //! reads the numbers while you're signed in to muse.ai and hands them to this app,
 //! which saves them to %APPDATA%\Halo\muse.json. This provider just reads that file.
 
 use super::{Icon, Limit, OpenTarget, Provider, Usage};
-use crate::timefmt;
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -27,7 +26,7 @@ impl Provider for Muse {
     }
 
     fn icon(&self) -> Icon {
-        Icon::Letter('M')
+        Icon::Image(include_bytes!("../../assets/muse-icon.png"))
     }
 
     fn open(&self) -> OpenTarget {
@@ -56,17 +55,10 @@ impl Provider for Muse {
             return Err("No usage data yet".into());
         }
 
-        // The extension syncs every few minutes; flag it if Chrome hasn't sent anything in a while.
-        if let Some(t) = j["updated_at"].as_i64() {
-            let age = timefmt::now() - t;
-            if age > 60 * 60 {
-                return Err(format!("Last synced {} ago: open Muse", timefmt::countdown(age)));
-            }
-        }
-
         Ok(Usage {
             plan: j["plan"].as_str().map(String::from),
             limits,
+            sampled_at: Some(j["updated_at"].as_i64().ok_or("Missing Muse sync time")?),
         })
     }
 }

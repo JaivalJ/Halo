@@ -422,7 +422,7 @@ unsafe fn render_pill() {
     let (w, h) = grid.size();
     let (pw, ph) = (px(w), px(h));
     let canvas = gfx::Canvas::new(pw, ph, scale());
-    ui::draw_pill(&canvas, &shown, grid, prefs.summary, timefmt::now());
+    ui::draw_pill(&canvas, &shown, grid, prefs.summary);
     drop(st);
     let x = x.min(wa.right - pw).max(wa.left);
     let bottom = bottom.max(wa.top + ph).min(wa.bottom);
@@ -744,7 +744,7 @@ fn spawn_fetch() {
             let result = match known.iter().find(|p| p.id() == id) {
                 Some(provider) => providers::usage_from(provider.as_ref(), source),
                 None if source == Source::File => providers::cached::file(id),
-                None => Ok(providers::Usage { plan: None, limits: vec![] }),
+                None => Ok(providers::Usage::new(None, vec![])),
             };
             (id, source, result)
         }).collect();
@@ -756,11 +756,12 @@ fn spawn_fetch() {
                 let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
                 match result {
                     Ok(u) => {
+                        let now = timefmt::now();
+                        status.error = u.browser_notice(now);
                         status.plan = u.plan;
                         status.limits = u.limits;
                         status.open_only = status.limits.is_empty();
-                        status.error = None;
-                        status.updated_at = (!status.open_only).then(timefmt::now);
+                        status.updated_at = (!status.open_only).then_some(u.sampled_at.unwrap_or(now));
                     }
                     // Keep the last good numbers on screen and show why they're stale.
                     Err(e) => status.error = Some(e),

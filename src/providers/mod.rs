@@ -2,6 +2,7 @@
 //! create a file in this folder that implements `Provider`, then add it to `all()`.
 
 pub mod claude;
+pub mod accounts;
 pub mod cached;
 pub mod catalog;
 pub mod codex;
@@ -23,6 +24,23 @@ pub struct Limit {
 pub enum Reading {
     PercentUsed(f64),
     CountLeft(u64),
+    Balance(Currency, i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Currency {
+    Usd,
+    Cny,
+}
+
+impl Currency {
+    pub fn code(self) -> &'static str {
+        match self { Self::Usd => "USD", Self::Cny => "CNY" }
+    }
+
+    pub fn symbol(self) -> char {
+        match self { Self::Usd => '$', Self::Cny => '¥' }
+    }
 }
 
 impl Limit {
@@ -34,6 +52,18 @@ impl Limit {
 pub struct Usage {
     pub plan: Option<String>,
     pub limits: Vec<Limit>,
+    pub sampled_at: Option<i64>,
+}
+
+impl Usage {
+    pub fn new(plan: Option<String>, limits: Vec<Limit>) -> Self {
+        Self { plan, limits, sampled_at: None }
+    }
+
+    pub fn browser_notice(&self, now: i64) -> Option<String> {
+        self.sampled_at.filter(|&at| now.saturating_sub(at) > 3600)
+            .map(|_| "Last reading · open the provider in Chrome".into())
+    }
 }
 
 /// Glyph drawn inside the provider's ring.
@@ -86,17 +116,22 @@ pub fn usage_from(provider: &dyn Provider, source: crate::preferences::Source) -
             cached::web(provider.id()).map_err(|_| local)
         }),
         Source::Local => provider.fetch(),
+        Source::Api => accounts::fetch(provider.id()),
         Source::Browser if matches!(provider.id(), "muse" | "gemini") => provider.fetch(),
         Source::Browser => cached::web(provider.id()),
         Source::File => cached::file(provider.id()),
-        Source::Shortcut => Ok(Usage { plan: None, limits: vec![] }),
+        Source::Shortcut => Ok(Usage::new(None, vec![])),
         Source::Automatic if has_automatic_usage(provider.id()) => provider.fetch(),
-        Source::Automatic => Ok(Usage { plan: None, limits: vec![] }),
+        Source::Automatic => Ok(Usage::new(None, vec![])),
     }
 }
 
 pub fn has_automatic_usage(id: &str) -> bool {
-    matches!(id, "claude" | "codex" | "muse" | "gemini" | "cursor" | "perplexity" | "grok" | "le-chat")
+    matches!(id, "claude" | "codex" | "muse" | "gemini") || has_web_usage(id) || accounts::supports(id)
+}
+
+pub fn has_web_usage(id: &str) -> bool {
+    matches!(id, "claude" | "codex" | "cursor" | "perplexity" | "grok" | "le-chat" | "kimi")
 }
 
 pub fn browser_data_file(file_name: &str) -> PathBuf {

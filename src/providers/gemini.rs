@@ -56,19 +56,37 @@ impl Provider for Gemini {
     fn fetch(&self) -> Result<Usage, String> {
         let raw = std::fs::read_to_string(data_file()).map_err(|_| "Open Gemini in Chrome to sync")?;
         let data: Value = serde_json::from_str(&raw).map_err(|_| "Bad data from extension")?;
-        let updated_at = data["updated_at"].as_i64().ok_or("Bad data from extension")?;
-        let age = timefmt::now().saturating_sub(updated_at);
-        if age > 60 * 60 {
-            return Err("Gemini data is stale: open Gemini".into());
-        }
+        decode(&data)
+    }
+}
 
-        let limits: Vec<_> = WINDOWS.iter().filter_map(|&(key, label)| {
-            let (used_percent, resets_at) = window(&data[key])?;
-            Some(Limit::percent(label, used_percent, resets_at))
-        }).collect();
-        if limits.is_empty() {
-            return Err("No Gemini limits available".into());
-        }
-        Ok(Usage { plan: None, limits })
+fn decode(data: &Value) -> Result<Usage, String> {
+    let sampled_at = data["updated_at"].as_i64().ok_or("Bad data from extension")?;
+    let limits: Vec<_> = WINDOWS.iter().filter_map(|&(key, label)| {
+        let (used_percent, resets_at) = window(&data[key])?;
+        Some(Limit::percent(label, used_percent, resets_at))
+    }).collect();
+    if limits.is_empty() {
+        return Err("No Gemini limits available".into());
+    }
+    Ok(Usage { plan: None, limits, sampled_at: Some(sampled_at) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_cache_keeps_both_last_readings_with_the_original_timestamp() {
+        let usage = decode(&json!({
+            "updated_at": 10_000,
+            "five_hour": { "used_percent": 22.0, "resets_at": 12_000 },
+            "weekly": { "used_percent": 9.78, "resets_at": 50_000 }
+        })).unwrap();
+        assert_eq!(usage.sampled_at, Some(10_000));
+        assert_eq!(usage.limits.len(), 2);
+        assert_eq!(usage.limits[0].resets_at, Some(12_000));
+        assert!(usage.browser_notice(14_000).is_some());
+        assert!(usage.browser_notice(10_005).is_none());
     }
 }

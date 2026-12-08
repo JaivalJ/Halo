@@ -52,6 +52,12 @@ pub fn get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String, E
             null(),
             WINHTTP_FLAG_SECURE,
         ))?;
+        let redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        ok(WinHttpSetOption(
+            req.0, WINHTTP_OPTION_REDIRECT_POLICY,
+            &redirect_policy as *const u32 as *const c_void,
+            std::mem::size_of_val(&redirect_policy) as u32,
+        ))?;
 
         let header_text: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
         let header_w = wide(&header_text);

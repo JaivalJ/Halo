@@ -6,6 +6,14 @@
 // once with Muse's own Ctrl+, shortcut, but only while the Muse window is in the background,
 // so it never flashes in front of you.
 (() => {
+  const lifecycle = new AbortController();
+  const { signal } = lifecycle;
+  window.addEventListener("message", (event) => {
+    if (event.source === window && event.origin === location.origin && event.data?.__halo === "muse-disconnect") {
+      lifecycle.abort();
+    }
+  }, { signal });
+
   const EVERY_MS = 5 * 60 * 1000;
   let client = null;
   let fetcher = null; // { fn, key }: Muse's own query for usage
@@ -41,7 +49,7 @@
   }
 
   function send(d) {
-    if (!d || !d.usage) return;
+    if (signal.aborted || !d?.usage) return;
     const total = Number(d.topupTotal);
     const balance = Number(d.topupBalance);
     const left = /\(([^)]*?)\s+left\)/.exec(d.topupRowValueLabel || "");
@@ -71,7 +79,7 @@
     if (primed || document.visibilityState !== "hidden") return;
     primed = true;
     pressKey(",", { ctrlKey: true });
-    for (let i = 0; i < 50 && !fetcher; i++) {
+    for (let i = 0; i < 50 && !fetcher && !signal.aborted; i++) {
       c.getQueryCache().getAll().forEach(remember);
       await sleep(100);
     }
@@ -86,7 +94,7 @@
     if (!c) return;
     c.getQueryCache().getAll().forEach(remember);
     if (!fetcher) await primeViaSettings(c);
-    if (!fetcher) return;
+    if (signal.aborted || !fetcher) return;
     try {
       send(await c.fetchQuery({ queryKey: fetcher.key, queryFn: fetcher.fn, staleTime: 0 }));
     } catch (e) {
@@ -99,25 +107,28 @@
     const c = findClient();
     if (!c) return;
     clearInterval(boot);
-    c.getQueryCache().subscribe((ev) => {
+    const unsubscribe = c.getQueryCache().subscribe((ev) => {
       if (ev && ev.query && !fetcher) {
         remember(ev.query);
         if (fetcher) tick();
       }
     });
+    signal.addEventListener("abort", unsubscribe, { once: true });
     tick();
   }, 3000);
-  setInterval(tick, EVERY_MS);
+  const poll = setInterval(tick, EVERY_MS);
   document.addEventListener("visibilitychange", () => {
     if (!fetcher) tick();
-  });
-})();
+  }, { signal });
+  signal.addEventListener("abort", () => {
+    clearInterval(boot);
+    clearInterval(poll);
+  }, { once: true });
 
 // "Finished, not yet seen": tell Halo when Atlas posts a reply (yours finishing, or one of its
 // scheduled check-ins) while you're not looking at Muse, and when you come back to it.
 // Muse shows a Stop button (data-testid hatch-composer-stop-button) while a reply streams;
 // a reply counts as finished once the last message has settled with no Stop button for 2 s.
-(() => {
   const SETTLE_MS = 2000;
   const lookingAtMuse = () => document.visibilityState === "visible" && document.hasFocus();
   const generating = () => !!document.querySelector('[data-testid="hatch-composer-stop-button"]');
@@ -134,7 +145,7 @@
   const post = (chat_event, label) =>
     window.postMessage({ __halo: "muse-chat", chat_event, label: label || "" }, location.origin);
 
-  setInterval(() => {
+  const chat = setInterval(() => {
     const text = lastMessage();
     if (seenText === null) {
       if (text) seenText = text; // whatever is there on load counts as already seen
@@ -168,6 +179,7 @@
       post("seen");
     }
   };
-  window.addEventListener("focus", back);
-  document.addEventListener("visibilitychange", back);
+  window.addEventListener("focus", back, { signal });
+  document.addEventListener("visibilitychange", back, { signal });
+  signal.addEventListener("abort", () => clearInterval(chat), { once: true });
 })();

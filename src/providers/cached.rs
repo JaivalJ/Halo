@@ -1,4 +1,4 @@
-use super::{browser_data_file, Limit, Reading, Usage};
+use super::{browser_data_file, Currency, Limit, Reading, Usage};
 use crate::timefmt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -21,8 +21,16 @@ fn limit(value: &Value) -> Option<Limit> {
     let label = title(&value["label"])?.to_owned();
     let reading = if let Some(used) = value["used_percent"].as_f64().filter(|n| (0.0..=100.0).contains(n)) {
         Reading::PercentUsed(used)
+    } else if let Some(remaining) = value["remaining"].as_u64() {
+        Reading::CountLeft(remaining)
     } else {
-        Reading::CountLeft(value["remaining"].as_u64()?)
+        let currency = match value["currency"].as_str()? {
+            "USD" => Currency::Usd,
+            "CNY" => Currency::Cny,
+            _ => return None,
+        };
+        let cents = value["balance_minor"].as_i64().filter(|n| n.unsigned_abs() <= 1_000_000_000_000_000)?;
+        Reading::Balance(currency, cents)
     };
     let resets_at = value["resets_at"].as_i64().filter(|&n| (1..4_102_444_800).contains(&n));
     Some(Limit { label, reading, resets_at })
@@ -33,7 +41,7 @@ fn decode(value: &Value) -> Option<Usage> {
     if limits.is_empty() {
         return None;
     }
-    Some(Usage { plan: title(&value["plan"]).map(str::to_owned), limits })
+    Some(Usage::new(title(&value["plan"]).map(str::to_owned), limits))
 }
 
 pub fn snapshot(value: &Value) -> Option<Value> {
@@ -42,6 +50,8 @@ pub fn snapshot(value: &Value) -> Option<Value> {
         match limit.reading {
             Reading::PercentUsed(used) => json!({"label": limit.label, "used_percent": used, "resets_at": limit.resets_at}),
             Reading::CountLeft(left) => json!({"label": limit.label, "remaining": left, "resets_at": limit.resets_at}),
+            Reading::Balance(currency, cents) => json!({"label": limit.label, "balance_minor": cents,
+                "currency": currency.code(), "resets_at": limit.resets_at}),
         }
     }).collect();
     Some(json!({"updated_at": timefmt::now(), "plan": usage.plan, "limits": limits}))
@@ -50,10 +60,9 @@ pub fn snapshot(value: &Value) -> Option<Value> {
 pub fn web(id: &str) -> Result<Usage, String> {
     let raw = std::fs::read_to_string(web_path(id)).map_err(|_| "Open a signed-in Chrome tab")?;
     let value: Value = serde_json::from_str(&raw).map_err(|_| "Bad data from extension")?;
-    if value["updated_at"].as_i64().is_none_or(|at| timefmt::now().saturating_sub(at) > 60 * 60) {
-        return Err("Browser sync is stale".into());
-    }
-    decode(&value).ok_or_else(|| "No quota reported".into())
+    let mut usage = decode(&value).ok_or("No quota reported")?;
+    usage.sampled_at = Some(value["updated_at"].as_i64().ok_or("Missing Chrome sync time")?);
+    Ok(usage)
 }
 
 pub fn file(id: &str) -> Result<Usage, String> {

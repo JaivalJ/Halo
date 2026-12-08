@@ -11,7 +11,7 @@ pub enum Summary { #[default] Weekly, Tightest }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Click { #[default] Automatic, Browser, Desktop, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Source { #[default] Automatic, Local, Browser, File, Shortcut }
+pub enum Source { #[default] Automatic, Local, Browser, Api, File, Shortcut }
 
 macro_rules! settings_values {
     ($type:ident, $($item:ident = $key:literal),+ $(,)?) => {
@@ -30,7 +30,7 @@ settings_values!(Layout, Vertical = "vertical", Horizontal = "horizontal", Compa
 settings_values!(Detail, All = "all", Hovered = "hovered");
 settings_values!(Summary, Weekly = "weekly", Tightest = "tightest");
 settings_values!(Click, Automatic = "automatic", Browser = "browser", Desktop = "desktop", Cli = "cli", None = "none");
-settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", File = "file", Shortcut = "shortcut");
+settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Api = "api", File = "file", Shortcut = "shortcut");
 
 #[derive(Clone, Default)]
 pub struct ProviderSettings {
@@ -160,7 +160,9 @@ pub fn sources(id: &str) -> &'static [Source] {
     use Source::*;
     match id {
         "claude" | "codex" => &[Automatic, Local, Browser, File, Shortcut],
-        "muse" | "gemini" | "cursor" | "perplexity" | "grok" | "le-chat" => &[Automatic, Browser, File, Shortcut],
+        "muse" | "gemini" => &[Automatic, Browser, File, Shortcut],
+        _ if providers::has_web_usage(id) => &[Automatic, Browser, File, Shortcut],
+        _ if providers::accounts::supports(id) => &[Automatic, Api, File, Shortcut],
         _ => &[Automatic, File, Shortcut],
     }
 }

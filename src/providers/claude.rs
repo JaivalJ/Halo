@@ -63,9 +63,6 @@ impl Provider for Claude {
         if limits.is_empty() {
             return Err("No usage data".into());
         }
-        Ok(Usage {
-            plan: oauth["subscriptionType"].as_str().map(String::from),
-            limits,
-        })
+        Ok(Usage::new(oauth["subscriptionType"].as_str().map(String::from), limits))
     }
 }

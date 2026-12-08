@@ -12,19 +12,34 @@ Halo is an always-on-top widget for the AI tools you use. The pill shows the rem
 
 - **Show or hide AIs** adds or removes a provider from the pill. Enabling a provider adds it at the end.
 - **Layout** switches between vertical, horizontal, and compact views. The hover card can show every visible provider or just the one under the mouse. The pill can highlight the weekly limit or the lowest percentage remaining.
-- **Provider settings → Usage source** chooses the local CLI account, signed-in Chrome tab, local usage file, or shortcut mode where supported. Claude and Codex use a local CLI account first in Automatic. Their browser source is available independently of which app the icon opens.
+- **Provider settings → Usage source** chooses the local CLI account, signed-in Chrome tab, API key, local usage file, or shortcut mode where supported. Claude and Codex use a local CLI account first in Automatic. The usage source works independently of which app the icon opens.
 - **Provider settings → Click action** sets browser, desktop app, CLI, automatic, or no action. Available choices depend on the provider. Automatic can also jump back to a finished Claude Code or Codex session when its hook is configured.
 
 ## Automatic readings
 
 - **Claude** and **Codex** read the existing CLI login or the browser session. Claude’s browser adapter needs a session with one organization selected by the account response. The ChatGPT shortcut is a separate tile for the chat product.
-- **Gemini** shows the five-hour and weekly meters. The Usage limits page can sync its visible meters directly.
+- **Gemini** shows the five-hour and weekly meters Google reports for your plan. Open a signed-in Gemini chat or its Usage limits page to sync. Halo keeps the last readings across app restarts and flags them after an hour without a fresh browser sample.
 - **Muse** gets usage and reply status through the Chrome extension.
 - **Cursor** reads included usage and any separate model pools the signed-in dashboard returns.
 - **Perplexity** and **Mistral Le Chat** show the remaining counts returned for each feature.
+- **Kimi** reads membership credit usage from the signed-in [subscription page](https://www.kimi.com/membership/subscription?tab=quota). Keep the displayed usage meter visible while it syncs. Refresh that page for a new sample when the displayed reading stays unchanged. [Kimi membership help](https://www.kimi.com/en/help/membership/membership-account-query)
 - **Grok** reads the free-tier allowance fields. Plans without those fields can use the shortcut or local-file mode.
 
 Browser adapters sync from signed-in pages using the existing session. Account quotas can be shared between a service’s browser, desktop, and terminal products. Halo doesn’t estimate unreported caps. Some adapters use internal provider endpoints, so a service update can temporarily interrupt sync.
+
+## Track a paid account or API balance
+
+Add the provider under **Show or hide AIs**. In Windows, search for **Edit environment variables for your account**, add the named user variable with your own provider key, then quit and reopen Halo. On the provider, choose **Automatic** or **API key**. Halo uses the key for read-only HTTPS requests to the provider, with no key stored in Halo’s settings or sent through the extension.
+
+- **DeepSeek API** uses `DEEPSEEK_API_KEY` for its prepaid USD or CNY balance. The separate **DeepSeek** tile opens the chat product. [DeepSeek balance API](https://api-docs.deepseek.com/api/get-user-balance/)
+- **Kimi Code** uses `KIMI_CODE_API_KEY` for reported five-hour, weekly, and membership credit pools. International is the default. Set `KIMI_CODE_REGION` to `cn` for a China-region key. [Kimi Code account types](https://www.kimi.com/en/help/kimi-code/faq) · [Quota schemas](https://github.com/steipete/CodexBar/blob/main/docs/kimi.md)
+- **Poe** uses `POE_API_KEY` for available plan and add-on points. [Poe point balance API](https://creator.poe.com/api-reference/getCurrentBalance)
+- **OpenRouter** uses `OPENROUTER_MANAGEMENT_KEY` for the purchased credit balance. Create a management key for the account you want to track. [OpenRouter credits API](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits)
+- **Z.ai Coding Plan** uses `ZAI_API_KEY` from its global Coding Plan. It shows five-hour, weekly, and MCP usage when reported. [Z.ai quota API](https://github.com/zai-org/zcode/blob/main/docs/coding-plan-quota-remaining-api.md)
+- **MiniMax Token Plan** uses `MINIMAX_API_KEY` and shows the five-hour and weekly percentages reported by the current Token Plan endpoint. Set `MINIMAX_REGION` to `cn` for a China-region key. [MiniMax Token Plan response fields](https://github.com/steipete/CodexBar/blob/main/Tests/CodexBarTests/MiniMaxCurrentTokenPlanResponseTests.swift)
+- **ElevenLabs** uses `ELEVENLABS_API_KEY` with subscription read access for included usage and its reset time. [ElevenLabs subscription API](https://elevenlabs.io/docs/api-reference/user/subscription/get/)
+
+For services or plans without an automatic reading, Halo offers a shortcut and a local usage file.
 
 ## Use a local usage file or add your own AI
 
@@ -40,7 +55,7 @@ Every listed provider can use a local JSON reading. Choose **Local usage file**,
 }
 ```
 
-`resets_at` is optional and uses Unix seconds. Use either `used_percent` or `remaining` for each limit.
+`resets_at` is optional and uses Unix seconds. Each limit takes `used_percent`, `remaining`, or `balance_minor` with `currency` set to `USD` or `CNY`. Balance values are integers in cents or fen.
 
 For another service, use **Settings files → Edit custom AI list**. Add an entry to `providers.json` with a lowercase ID, name, and HTTP or HTTPS link. Save, then choose **Reload preferences** and enable it under **Show or hide AIs → Custom**. Custom providers support a browser shortcut and a local usage file named after the custom ID.
 
@@ -52,4 +67,4 @@ Build with stable Rust on Windows using `cargo build --release --locked`. To kee
 
 Protocol references for the browser adapters include the [Cursor current-period response](https://github.com/stablyai/orca/issues/31803) and [provider usage endpoint notes](https://github.com/finch-technology-enterprise/ai-usage-monitor-chrome#how-it-works). Gemini’s account windows are described in [Gemini Apps Help](https://support.google.com/gemini/answer/16275805).
 
-Halo is available under the [MIT license](LICENSE).
+Halo is available under the [MIT license](LICENSE). The Muse logo identifies Meta Platforms’ Muse service. [Muse logo source](https://commons.wikimedia.org/wiki/File:Muse_icon.svg)

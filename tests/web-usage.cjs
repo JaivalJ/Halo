@@ -10,13 +10,14 @@ const script = fs.readFileSync(path.join(root, "extension/web-usage.js"), "utf8"
 const reset = "2026-12-13T02:22:27Z";
 const resetSeconds = Date.parse(reset) / 1000;
 
-async function read(host, responses, enabled = true) {
+async function read(host, responses, enabled = true, page = "/", elements = []) {
   const calls = [];
   const messages = [];
   vm.runInNewContext(script, {
-    AbortSignal, URL, location: new URL("https://" + host + "/"),
+    AbortSignal, URL, location: new URL("https://" + host + page),
     window: { addEventListener() {} },
-    document: { visibilityState: "visible", addEventListener() {} },
+    document: { visibilityState: "visible", addEventListener() {}, querySelectorAll: () => elements, body: {} },
+    MutationObserver: class { observe() {} },
     setInterval() {},
     fetch: async (url, options) => {
       assert.equal(url.hostname, host);
@@ -88,6 +89,19 @@ async function main() {
     "/api/trpc/user.limits": { json: [2, 0, [[{ message_send: { remainingPoints: 5, points: 5 } }]]] },
   });
   assert.deepEqual(mistral.messages[0].limits, [{ label: "Messages", remaining: 5 }]);
+  const credits = {
+    innerText: "使用量",
+    childElementCount: 0,
+    parentElement: { innerText: "Allegro\n1.86%\n查看明细\n使用量\n更新时间：2026-04-14" },
+  };
+  const kimi = await read("www.kimi.com", {}, true, "/membership/subscription?tab=quota", [credits]);
+  assert.deepEqual(kimi.calls, []);
+  assert.deepEqual(kimi.messages[0].limits, [{ label: "Membership credits", used_percent: 1.86 }]);
+  const conflicting = {
+    ...credits, parentElement: { innerText: "使用量\n1.86%\n0.05%\n查看明细" },
+  };
+  assert.deepEqual((await read("www.kimi.com", {}, true, "/membership/subscription", [conflicting])).messages, []);
+  assert.deepEqual((await read("www.kimi.com", {}, true, "/chat", [credits])).messages, []);
 
   const temp = fs.realpathSync(os.tmpdir());
   const appdata = fs.mkdtempSync(path.join(temp, "halo-browsers-"));
@@ -95,7 +109,7 @@ async function main() {
   try {
     const haloDir = path.join(appdata, "Halo");
     fs.mkdirSync(haloDir);
-    fs.writeFileSync(path.join(haloDir, "preferences.json"), '{"visible":["perplexity"]}');
+    fs.writeFileSync(path.join(haloDir, "preferences.json"), '{"visible":["perplexity","kimi"]}');
     const exe = process.argv[2] ?? path.join(root, "target", "release", "halo.exe");
     function send(payload) {
       const body = Buffer.from(JSON.stringify(payload));
@@ -117,10 +131,14 @@ async function main() {
     const cached = JSON.parse(fs.readFileSync(path.join(haloDir, "web-perplexity.json"), "utf8"));
     assert.equal(cached.limits[0].remaining, 23);
     assert.equal(cached.limits[1].remaining, 0);
+    assert.equal(send({ action: "usage-enabled", provider: "kimi" }), true);
+    assert.equal(send({ ...kimi.messages[0], action: "web-usage", provider: "kimi" }), true);
+    const kimiCache = JSON.parse(fs.readFileSync(path.join(haloDir, "web-kimi.json"), "utf8"));
+    assert.equal(kimiCache.limits[0].used_percent, 1.86);
   } finally {
     fs.rmSync(appdata, { force: true, recursive: true });
   }
-  console.log("Six browser adapters, quota validation, and provider opt-in passed.");
+  console.log("Browser adapters, quota validation, and provider opt-in passed.");
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

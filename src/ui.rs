@@ -38,10 +38,9 @@ fn done_lines(p: &Status) -> usize {
     }
 }
 
-/// Percent left, treating a window whose reset time has passed as full.
-fn left(l: &Limit, now: i64) -> Option<f64> {
+fn left(l: &Limit) -> Option<f64> {
     let Reading::PercentUsed(used) = l.reading else { return None };
-    Some(if l.resets_at.is_some_and(|t| t <= now) { 100.0 } else { (100.0 - used).clamp(0.0, 100.0) })
+    Some((100.0 - used).clamp(0.0, 100.0))
 }
 
 /// Brand color, or red when nearly out.
@@ -134,7 +133,7 @@ fn compact_count(count: u64) -> String {
     if count < 1000 { count.to_string() } else { format!("{}k", count / 1000) }
 }
 
-pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary, now: i64) {
+pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
     let (w, h) = grid.size();
     let radius = (w.min(h) - 1.0) / 2.0;
     c.round_rect(0.5, 0.5, w - 1.0, h - 1.0, radius.min(28.0), BG, BORDER);
@@ -146,19 +145,34 @@ pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary, now: 
     for (i, p) in st.iter().enumerate() {
         let (x, cy) = grid.cell(i);
         let ring_x = x + RING_X;
-        let weekly = || p.limits.iter().find(|l| l.label == "Weekly").and_then(|l| left(l, now));
-        let tightest = || p.limits.iter().filter_map(|l| left(l, now)).reduce(f64::min);
+        let weekly = || p.limits.iter().find(|l| l.label == "Weekly").and_then(left);
+        let tightest = || p.limits.iter().filter_map(left).reduce(f64::min);
         let percent = if summary == Summary::Weekly { weekly().or_else(tightest) } else { tightest() };
         let count = p.limits.iter().find_map(|limit| match limit.reading {
             Reading::CountLeft(value) => Some(value),
             _ => None,
         });
-        let color = percent.map_or(if count == Some(0) { LOW } else { DIM }, |v| tone(p.color, v));
+        let balance = p.limits.iter().find_map(|limit| match limit.reading {
+            Reading::Balance(currency, cents) => Some((currency, cents)),
+            _ => None,
+        });
+        let color = if p.error.is_some() { DIM } else {
+            percent.map_or(if count == Some(0) || balance.is_some_and(|(_, cents)| cents <= 0) { LOW } else { DIM }, |v| tone(p.color, v))
+        };
 
         c.ring(ring_x, cy, RING_R, 2.5, TRACK, color, percent.unwrap_or(0.0) / 100.0);
         draw_icon(c, p.icon, p.color, ring_x, cy, 1.0);
         if !grid.compact {
             let label = percent.map(|v| format!("{v:.0}%")).or_else(|| count.map(compact_count))
+                .or_else(|| balance.map(|(currency, cents)| {
+                    let sign = if cents < 0 { "−" } else { "" };
+                    let whole = cents.unsigned_abs() / 100;
+                    if whole == 0 && cents != 0 {
+                        format!("{sign}{}.{:02}", currency.symbol(), cents.unsigned_abs())
+                    } else {
+                        format!("{sign}{}{}", currency.symbol(), compact_count(whole))
+                    }
+                }))
                 .unwrap_or_else(|| if p.open_only { "↗".into() } else { "–".into() });
             c.text(&label, ring_x + RING_R + 5.0, cy - 10.0, 36.0, 20.0, 12.5, true, color, Align::Left);
         }
@@ -229,16 +243,23 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
 
         // One line + bar per limit.
         for l in &p.limits {
-            let remaining = left(l, now);
-            let color = remaining.map_or(p.color, |lf| tone(p.color, lf));
+            let remaining = left(l);
+            let color = if p.error.is_some() || l.resets_at.is_some_and(|t| t <= now) { DIM } else {
+                remaining.map_or(p.color, |lf| tone(p.color, lf))
+            };
             let label = match l.resets_at {
                 Some(t) if t > now => format!("{}  ·  resets in {}", l.label, timefmt::countdown(t - now)),
-                Some(_) => format!("{}  ·  just reset", l.label),
+                Some(_) => format!("{}  ·  awaiting refresh", l.label),
                 None => l.label.clone(),
             };
             let (value, width) = match l.reading {
                 Reading::PercentUsed(_) => (format!("{:.0}%", remaining.unwrap_or_default()), 48.0),
                 Reading::CountLeft(count) => (format!("{count} left"), 86.0),
+                Reading::Balance(currency, cents) => {
+                    let sign = if cents < 0 { "−" } else { "" };
+                    let absolute = cents.unsigned_abs();
+                    (format!("{sign}{}.{:02} {}", absolute / 100, absolute % 100, currency.code()), 130.0)
+                }
             };
             c.text(&label, CP, y, inner - width, LROW, 11.5, false, DIM, Align::Left);
             c.text(&value, CARD_W - CP - width, y, width, LROW, 12.5, true, color, Align::Right);
