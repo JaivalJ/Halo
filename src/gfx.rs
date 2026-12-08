@@ -8,7 +8,6 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Graphics::GdiPlus::*;
-use windows_sys::Win32::UI::Shell::SHCreateMemStream;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const PIXEL_FORMAT_32BPP_PARGB: i32 = 0x000E_200B;
@@ -24,30 +23,6 @@ pub fn startup() {
         };
         GdiplusStartup(&mut token, &input, null_mut());
     }
-}
-
-thread_local! {
-    /// Decoded embedded images, keyed by the address of their bytes (decoded once, kept forever).
-    static IMAGES: std::cell::RefCell<Vec<(usize, *mut GpBitmap)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-fn cached_image(png: &'static [u8]) -> *mut GpBitmap {
-    let key = png.as_ptr() as usize;
-    IMAGES.with(|cache| {
-        if let Some(&(_, img)) = cache.borrow().iter().find(|(k, _)| *k == key) {
-            return img;
-        }
-        let mut img = null_mut();
-        unsafe {
-            // The stream must outlive the bitmap; both live for the whole run.
-            let stream = SHCreateMemStream(png.as_ptr(), png.len() as u32);
-            if !stream.is_null() {
-                GdipCreateBitmapFromStream(stream, &mut img);
-            }
-        }
-        cache.borrow_mut().push((key, img));
-        img
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -165,13 +140,15 @@ impl Canvas {
     }
 
     /// Draw an embedded PNG scaled into a circle of radius `r`, on a filled disc.
-    pub fn image_circle(&self, png: &'static [u8], cx: f32, cy: f32, r: f32, backdrop: u32) {
+    pub fn image_circle(&self, pixels: &'static [u8], cx: f32, cy: f32, r: f32, backdrop: u32) {
         self.circle(cx, cy, r, backdrop);
-        let img = cached_image(png);
-        if img.is_null() {
-            return;
-        }
         unsafe {
+            // The immutable, premultiplied pixels are embedded in the executable.
+            let size = crate::providers::brands::NATIVE_SIZE;
+            let mut img = null_mut();
+            if GdipCreateBitmapFromScan0(size, size, size * 4, PIXEL_FORMAT_32BPP_PARGB, pixels.as_ptr(), &mut img) != 0 {
+                return;
+            }
             let mut path = null_mut();
             GdipCreatePath(FillModeAlternate, &mut path);
             GdipAddPathEllipse(path, cx - r, cy - r, r * 2.0, r * 2.0);
@@ -182,6 +159,7 @@ impl Canvas {
             GdipDrawImageRect(self.g, img as *mut GpImage, cx - ir, cy - ir, ir * 2.0, ir * 2.0);
             GdipResetClip(self.g);
             GdipDeletePath(path);
+            GdipDisposeImage(img as *mut GpImage);
         }
     }
 

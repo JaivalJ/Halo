@@ -48,6 +48,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'extension') -Destination $portable -Recurse
     $notices = Join-Path $portable 'licenses'
     New-Item -ItemType Directory -Path $notices | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root 'assets/brands/LICENSE-LobeHub.txt') -Destination $notices
     foreach ($crate in $metadata.packages | Where-Object name -ne 'halo') {
         $dir = Split-Path -Parent $crate.manifest_path
         $license = Join-Path $dir 'LICENSE-MIT'

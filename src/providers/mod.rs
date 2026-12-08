@@ -4,6 +4,7 @@
 pub mod claude;
 pub mod accounts;
 pub mod cached;
+pub mod brands;
 pub mod catalog;
 pub mod codex;
 pub mod gemini;
@@ -69,9 +70,7 @@ impl Usage {
 /// Glyph drawn inside the provider's ring.
 #[derive(Clone, Copy)]
 pub enum Icon {
-    Claude,
-    Codex,
-    /// An embedded PNG, drawn clipped to a circle on a light disc.
+    /// Premultiplied pixels for a built-in logo.
     Image(&'static [u8]),
     /// Fallback for new providers: a single character.
     Letter(char),
@@ -81,8 +80,8 @@ pub trait Provider {
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
     /// Brand color, 0xAARRGGBB.
-    fn color(&self) -> u32;
-    fn icon(&self) -> Icon;
+    fn color(&self) -> u32 { brands::accent(self.id()) }
+    fn icon(&self) -> Icon { brands::icon(self.id()) }
     /// What clicking the icon opens: an installed app's ID (from `Get-StartApps`),
     /// and a website used if the app isn't installed.
     fn open(&self) -> OpenTarget {
@@ -112,7 +111,15 @@ pub fn all() -> Vec<Box<dyn Provider>> {
 pub fn usage_from(provider: &dyn Provider, source: crate::preferences::Source) -> Result<Usage, String> {
     use crate::preferences::Source;
     match source {
-        Source::Automatic if matches!(provider.id(), "claude" | "codex") => provider.fetch().or_else(|local| {
+        Source::Automatic if provider.id() == "claude" => {
+            let browser = cached::web("claude");
+            if browser.as_ref().is_ok_and(|usage| usage.browser_notice(crate::timefmt::now()).is_none()) {
+                browser
+            } else {
+                provider.fetch().or_else(|local| browser.map_err(|_| local))
+            }
+        }
+        Source::Automatic if provider.id() == "codex" => provider.fetch().or_else(|local| {
             cached::web(provider.id()).map_err(|_| local)
         }),
         Source::Local => provider.fetch(),
@@ -157,7 +164,7 @@ pub fn read_json(path: PathBuf, app: &str) -> Result<Value, String> {
 pub fn get_json(host: &str, path: &str, headers: &[(&str, &str)], app: &str) -> Result<Value, String> {
     let body = http::get(host, path, headers).map_err(|e| match e {
         http::Error::Status(401 | 403) => format!("Login expired: open {app}"),
-        http::Error::Status(429) => "Rate limited, retrying later".into(),
+        http::Error::RateLimited(_) => "Rate limited, retrying later".into(),
         http::Error::Status(code) => format!("Error {code}"),
         http::Error::Network => "Offline".into(),
     })?;

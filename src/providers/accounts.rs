@@ -32,6 +32,10 @@ pub fn supports(id: &str) -> bool {
     account(id).is_some()
 }
 
+pub fn key_name(id: &str) -> Option<&'static str> {
+    account(id).map(|account| account.key)
+}
+
 pub fn fetch(id: &str) -> Result<Usage, String> {
     let account = account(id).ok_or("API source unavailable")?;
     let key = std::env::var(account.key).unwrap_or_default();
@@ -55,7 +59,7 @@ pub fn fetch(id: &str) -> Result<Usage, String> {
     let body = http::get(host, account.path, &[(header, &authorization), ("Accept", "application/json")])
         .map_err(|error| match error {
             http::Error::Status(401 | 403) => format!("Check {} and plan access", account.key),
-            http::Error::Status(429) => "Rate limited, retrying later".into(),
+            http::Error::RateLimited(_) => "Rate limited, retrying later".into(),
             http::Error::Status(code) => format!("Provider returned HTTP {code}"),
             http::Error::Network => "Could not reach provider".into(),
         })?;

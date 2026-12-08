@@ -11,7 +11,7 @@ const BG: u32 = 0xFF0B_0B0D;
 const BORDER: u32 = 0xFF26_262B;
 const TRACK: u32 = 0xFF2A_2A30;
 const ICON_BG: u32 = 0xFF1C_1C21;
-const AVATAR_BG: u32 = 0xFFC8_D6E8; // light disc so dark avatars stand out on the black pill
+const LOGO_BG: u32 = 0xFFF4_F6FA;
 const TEXT: u32 = 0xFFED_EDED;
 const DIM: u32 = 0xFF8A_8A93;
 const WARN: u32 = 0xFFFF_B020;
@@ -50,27 +50,19 @@ fn tone(brand: u32, left: f64) -> u32 {
 
 fn draw_icon(c: &Canvas, icon: Icon, color: u32, cx: f32, cy: f32, s: f32) {
     match icon {
-        Icon::Claude => {
-            // Starburst.
-            for k in 0..10 {
-                let a = (k as f32 * 36.0 - 90.0).to_radians();
-                let (r0, r1) = (1.6 * s, if k % 2 == 0 { 7.0 } else { 5.4 } * s);
-                c.line(cx + a.cos() * r0, cy + a.sin() * r0, cx + a.cos() * r1, cy + a.sin() * r1, 1.7 * s, color);
-            }
-        }
-        Icon::Codex => {
-            // Terminal prompt ">_".
-            let w = 1.8 * s;
-            c.line(cx - 5.0 * s, cy - 4.0 * s, cx - 1.0 * s, cy, w, color);
-            c.line(cx - 1.0 * s, cy, cx - 5.0 * s, cy + 4.0 * s, w, color);
-            c.line(cx + 1.0 * s, cy + 4.0 * s, cx + 5.5 * s, cy + 4.0 * s, w, color);
-        }
-        Icon::Image(png) => c.image_circle(png, cx, cy, 10.0 * s, AVATAR_BG),
+        Icon::Image(pixels) => c.image_circle(pixels, cx, cy, 10.0 * s, LOGO_BG),
         Icon::Letter(ch) => {
             let r = 9.0 * s;
             c.text(&ch.to_string(), cx - r, cy - r, r * 2.0, r * 2.0, 11.0 * s, true, color, Align::Center);
         }
     }
+}
+
+fn color_track(accent: u32) -> u32 {
+    let channel = |shift| {
+        (((TRACK >> shift) & 255_u32) + 2_u32 * ((accent >> shift) & 255_u32)) / 3_u32
+    };
+    0xFF00_0000_u32 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
 // ---- pill (always visible) ---------------------------------------------------
@@ -160,7 +152,8 @@ pub fn draw_pill(c: &Canvas, st: &[&Status], grid: Grid, summary: Summary) {
             percent.map_or(if count == Some(0) || balance.is_some_and(|(_, cents)| cents <= 0) { LOW } else { DIM }, |v| tone(p.color, v))
         };
 
-        c.ring(ring_x, cy, RING_R, 2.5, TRACK, color, percent.unwrap_or(0.0) / 100.0);
+        let track = if percent.is_some() { TRACK } else { color_track(p.color) };
+        c.ring(ring_x, cy, RING_R, 2.5, track, color, percent.unwrap_or(0.0) / 100.0);
         draw_icon(c, p.icon, p.color, ring_x, cy, 1.0);
         if !grid.compact {
             let label = percent.map(|v| format!("{v:.0}%")).or_else(|| count.map(compact_count))

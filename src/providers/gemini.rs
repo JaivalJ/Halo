@@ -1,6 +1,6 @@
 //! Gemini usage synced by the Chrome extension from the signed-in usage page.
 
-use super::{Icon, Limit, OpenTarget, Provider, Usage};
+use super::{Limit, OpenTarget, Provider, Usage};
 use crate::timefmt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -39,14 +39,6 @@ impl Provider for Gemini {
 
     fn name(&self) -> &'static str {
         "Gemini"
-    }
-
-    fn color(&self) -> u32 {
-        0xFF66_95FF
-    }
-
-    fn icon(&self) -> Icon {
-        Icon::Letter('✦')
     }
 
     fn open(&self) -> OpenTarget {

@@ -2,10 +2,13 @@
 
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::time::Duration;
+use windows_sys::Win32::Foundation::SYSTEMTIME;
 use windows_sys::Win32::Networking::WinHttp::*;
 
 pub enum Error {
     Status(u16),
+    RateLimited(Option<Duration>),
     Network,
 }
 
@@ -74,6 +77,12 @@ pub fn get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String, E
             &mut size,
             null_mut(),
         ))?;
+        if status == 429 {
+            return Err(Error::RateLimited(retry_after(req.0)));
+        }
+        if !(200..300).contains(&status) {
+            return Err(Error::Status(status as u16));
+        }
 
         let mut body = Vec::new();
         loop {
@@ -89,9 +98,26 @@ pub fn get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String, E
             body.truncate(start + read as usize);
         }
 
-        if !(200..300).contains(&status) {
-            return Err(Error::Status(status as u16));
-        }
         String::from_utf8(body).map_err(|_| Error::Network)
     }
+}
+
+unsafe fn retry_after(request: *mut c_void) -> Option<Duration> {
+    let mut text = [0u16; 96];
+    let mut size = std::mem::size_of_val(&text) as u32;
+    if WinHttpQueryHeaders(request, WINHTTP_QUERY_RETRY_AFTER, null(), text.as_mut_ptr().cast(), &mut size, null_mut()) == 0 {
+        return None;
+    }
+    let end = text.iter().position(|&ch| ch == 0).unwrap_or(text.len());
+    if let Ok(seconds) = String::from_utf16_lossy(&text[..end]).trim().parse::<u32>() {
+        return Some(Duration::from_secs(u64::from(seconds)));
+    }
+    let mut when: SYSTEMTIME = std::mem::zeroed();
+    if WinHttpTimeToSystemTime(text.as_ptr(), &mut when) == 0 {
+        return None;
+    }
+    let iso = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        when.wYear, when.wMonth, when.wDay, when.wHour, when.wMinute, when.wSecond);
+    let after = crate::timefmt::parse_iso(&iso)?.saturating_sub(crate::timefmt::now()).max(0);
+    Some(Duration::from_secs(after as u64))
 }

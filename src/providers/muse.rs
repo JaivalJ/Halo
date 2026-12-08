@@ -4,7 +4,7 @@
 //! reads the numbers while you're signed in to muse.ai and hands them to this app,
 //! which saves them to %APPDATA%\Halo\muse.json. This provider just reads that file.
 
-use super::{Icon, Limit, OpenTarget, Provider, Usage};
+use super::{Limit, OpenTarget, Provider, Usage};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -19,14 +19,6 @@ impl Provider for Muse {
 
     fn name(&self) -> &'static str {
         "Muse"
-    }
-
-    fn color(&self) -> u32 {
-        0xFF3B_8BFF
-    }
-
-    fn icon(&self) -> Icon {
-        Icon::Image(include_bytes!("../../assets/muse-icon.png"))
     }
 
     fn open(&self) -> OpenTarget {

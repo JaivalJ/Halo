@@ -1,6 +1,6 @@
 //! Codex (ChatGPT plan) limits. Reads the token the Codex CLI already saved (read-only).
 
-use super::{config_dir, get_json, read_json, Icon, Limit, OpenTarget, Provider, Usage};
+use super::{config_dir, get_json, read_json, Limit, OpenTarget, Provider, Usage};
 
 pub struct Codex;
 
@@ -11,14 +11,6 @@ impl Provider for Codex {
 
     fn name(&self) -> &'static str {
         "Codex"
-    }
-
-    fn color(&self) -> u32 {
-        0xFF19_C37D
-    }
-
-    fn icon(&self) -> Icon {
-        Icon::Codex
     }
 
     fn open(&self) -> OpenTarget {

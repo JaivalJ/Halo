@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Halo Settings</title>
+  <link rel="icon" href="halo.png">
+  <link rel="stylesheet" href="settings.css">
+  <script src="settings.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand"><img src="halo.png" width="28" height="28" alt=""><span>Halo</span><span class="brand-divider"></span><span class="brand-section">Settings</span></div>
+      <div class="save-area"><span id="save-status" role="status"></span><button id="save" class="primary" type="button" disabled>Save changes</button></div>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>Your widget</h1>
+      <p>These settings apply to Halo on this PC.</p>
+    </div>
+    <p id="load-error" role="alert" hidden></p>
+    <div id="workspace" class="workspace" hidden>
+      <aside class="preview-column" aria-labelledby="preview-title">
+        <div class="preview">
+          <div class="preview-top"><h2 id="preview-title">Widget preview</h2><span id="visible-summary"></span></div>
+          <div id="preview-stage" class="preview-stage"><div id="preview-pill" class="preview-pill"></div></div>
+        </div>
+        <fieldset id="widget" class="widget-settings">
+          <legend>Display</legend>
+          <div class="field">
+            <label for="layout">Layout</label>
+            <select id="layout">
+              <option value="vertical">Vertical</option>
+              <option value="horizontal">Horizontal</option>
+              <option value="compact">Compact icons</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="detail">Hover card</label>
+            <select id="detail">
+              <option value="all">All visible apps</option>
+              <option value="hovered">App under the pointer</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="summary">Usage shown on the pill</label>
+            <select id="summary">
+              <option value="weekly">Weekly when available</option>
+              <option value="tightest">Lowest allowance left</option>
+            </select>
+          </div>
+          <label class="check"><input id="topmost" type="checkbox"> Always on top</label>
+          <label class="check"><input id="startup" type="checkbox"> Start with Windows</label>
+        </fieldset>
+      </aside>
+      <section class="apps" aria-labelledby="apps-title">
+        <div class="apps-heading">
+          <h2 id="apps-title">Apps</h2>
+          <button id="add-custom" type="button" class="secondary">Add custom app</button>
+        </div>
+        <div class="browse">
+          <label class="search-label"><span class="sr-only">Find an app</span><input id="search" type="search" placeholder="Find an app" autocomplete="off"></label>
+          <div class="segments" role="group" aria-label="Filter apps">
+            <button id="filter-all" type="button" aria-pressed="true">All apps</button>
+            <button id="filter-active" type="button" aria-pressed="false">On widget</button>
+          </div>
+        </div>
+        <div id="app-list"></div>
+      </section>
+    </div>
+  </main>
+  <dialog id="custom-dialog" aria-labelledby="custom-title">
+    <h2 id="custom-title">Add custom app</h2>
+    <form id="custom-form">
+      <label>App name<input id="custom-name" required maxlength="38" autocomplete="off"></label>
+      <label>Website<input id="custom-url" required type="url" maxlength="2048" placeholder="https://example.com" autocomplete="off"></label>
+      <div class="dialog-actions"><button id="cancel-custom" type="button" class="secondary">Cancel</button><button type="submit" class="primary">Done</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

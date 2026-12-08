@@ -7,10 +7,10 @@
 mod activity;
 mod gfx;
 mod http;
-mod menu;
 mod native_host;
 mod preferences;
 mod providers;
+mod settings_web;
 mod timefmt;
 mod toasts;
 mod ui;
@@ -27,7 +27,7 @@ use preferences::{Click, Detail, Preferences, Source};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -84,6 +84,8 @@ pub const WM_APP_DATA: u32 = WM_APP + 1;
 pub const WM_APP_REFRESH: u32 = WM_APP + 2;
 /// Sent by a second launch (Start menu, login) so a hidden widget shows itself again.
 const WM_APP_SHOW: u32 = WM_APP + 3;
+pub const WM_APP_SETTINGS_CHANGED: u32 = WM_APP + 4;
+const WM_APP_OPEN_SETTINGS: u32 = WM_APP + 5;
 const WM_MOUSE_LEAVE: u32 = 0x02A3; // WM_MOUSELEAVE (lives in a windows-sys module we don't pull in)
 const HOTKEY_TOGGLE: i32 = 1; // Ctrl+Alt+U shows/hides the widget
 const TIMER_FETCH: usize = 1;
@@ -120,6 +122,7 @@ fn main() {
         activity::run_hook();
         return;
     }
+    let open_settings = std::env::args_os().nth(1).is_some_and(|arg| arg == "--settings");
     unsafe {
         // Only one copy at a time (matters with "Start with Windows"). Launching it again
         // brings the running widget back instead of silently doing nothing.
@@ -127,12 +130,11 @@ fn main() {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let pill = FindWindowW(wide("HaloPill").as_ptr(), null());
             if !pill.is_null() {
-                PostMessageW(pill, WM_APP_SHOW, 0, 0);
+                PostMessageW(pill, if open_settings { WM_APP_OPEN_SETTINGS } else { WM_APP_SHOW }, 0, 0);
             }
             return;
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _); // needed to launch Store apps
         gfx::startup();
         native_host::register();
 
@@ -154,7 +156,9 @@ fn main() {
             })
             .collect();
         let prefs = PREFS.lock().unwrap().clone();
-        apply_custom_rows(&mut STATE.lock().unwrap(), &prefs);
+        let mut st = STATE.lock().unwrap();
+        apply_provider_preferences(&mut st, &prefs);
+        drop(st);
         activity::load(&mut STATE.lock().unwrap());
 
         let hinst = GetModuleHandleW(null());
@@ -163,29 +167,14 @@ fn main() {
         register_class(&pill_class, Some(pill_proc), hinst);
         register_class(&card_class, Some(DefWindowProcW), hinst);
 
-        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        TOPMOST.set(prefs.topmost);
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | if prefs.topmost { WS_EX_TOPMOST } else { 0 };
         let title = wide("Halo");
         let pill = CreateWindowExW(ex, pill_class.as_ptr(), title.as_ptr(), WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), hinst, null());
-        // The card ignores the mouse entirely, so it never steals hover or clicks.
-        let card = CreateWindowExW(
-            ex | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
-            card_class.as_ptr(),
-            title.as_ptr(),
-            WS_POPUP,
-            0,
-            0,
-            1,
-            1,
-            null_mut(),
-            null_mut(),
-            hinst,
-            null(),
-        );
-        if pill.is_null() || card.is_null() {
+        if pill.is_null() {
             return;
         }
         PILL_HWND.store(pill as isize, SeqCst);
-        CARD.set(card);
         TASKBAR_CREATED.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
 
         log_event("start");
@@ -202,6 +191,9 @@ fn main() {
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, null_mut(), Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
         toasts::spawn_watcher();
         spawn_fetch();
+        if open_settings {
+            PostMessageW(pill, WM_APP_OPEN_SETTINGS, 0, 0);
+        }
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -319,6 +311,14 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             spawn_fetch();
             0
         }
+        WM_APP_OPEN_SETTINGS => {
+            open_settings_page();
+            0
+        }
+        WM_APP_SETTINGS_CHANGED => {
+            reload_preferences();
+            0
+        }
         WM_APP_SHOW => {
             if DRAG.get().is_none() {
                 ANCHOR.set(initial_anchor(hwnd));
@@ -357,13 +357,17 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if wp == TIMER_FETCH {
                 spawn_fetch();
             } else if wp == TIMER_TICK {
-                {
+                let expired = {
                     let mut st = STATE.lock().unwrap();
-                    if activity::expire(&mut st) {
+                    let expired = activity::expire(&mut st);
+                    if expired {
                         activity::save(&st);
                     }
+                    expired
+                };
+                if expired {
+                    render_pill();
                 }
-                render_pill();
                 if !USER_HIDDEN.get() && IsWindowVisible(hwnd) == 0 {
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                     if IsWindowVisible(hwnd) != 0 {
@@ -434,7 +438,7 @@ fn visible_rows<'a>(st: &'a [Status], prefs: &Preferences) -> Vec<&'a Status> {
     prefs.visible.iter().filter_map(|id| st.iter().find(|entry| &entry.id == id)).collect()
 }
 
-fn apply_custom_rows(st: &mut Vec<Status>, prefs: &Preferences) {
+fn apply_provider_preferences(st: &mut Vec<Status>, prefs: &Preferences) {
     st.retain(|item| item.custom_url.is_none() || prefs.custom.contains_key(&item.id));
     for (id, custom) in &prefs.custom {
         let icon = providers::Icon::Letter(custom.name.chars().next().unwrap_or('A'));
@@ -450,6 +454,9 @@ fn apply_custom_rows(st: &mut Vec<Status>, prefs: &Preferences) {
             custom_url: Some(custom.url.clone()), plan: None, limits: vec![],
             error: None, updated_at: None, open_only: true, done: vec![],
         });
+    }
+    for row in st {
+        row.color = prefs.provider(&row.id).color.unwrap_or_else(|| providers::brands::accent(&row.id));
     }
 }
 
@@ -471,7 +478,20 @@ unsafe fn render_card() {
     let prefs = PREFS.lock().unwrap().clone();
     let st = STATE.lock().unwrap();
     let shown = visible_rows(&st, &prefs);
-    if shown.is_empty() { return; }
+    if shown.is_empty() {
+        hide_card();
+        return;
+    }
+    let mut card = CARD.get();
+    if card.is_null() {
+        // Release the card's layered bitmap when the pointer leaves the widget.
+        let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
+            | if TOPMOST.get() { WS_EX_TOPMOST } else { 0 };
+        card = CreateWindowExW(ex, wide("HaloCard").as_ptr(), wide("Halo").as_ptr(),
+            WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+        if card.is_null() { return; }
+        CARD.set(card);
+    }
     let hovered = HOVER_CELL.get().and_then(|i| shown.get(i)).unwrap_or(&shown[0]);
     let selected = [*hovered];
     let use_selected = prefs.detail == Detail::Hovered || px(ui::card_height(&shown)) > wa.bottom - wa.top;
@@ -497,7 +517,6 @@ unsafe fn render_card() {
     let x = x.min(wa.right - cw).max(wa.left);
     let y = y.min(wa.bottom - ch).max(wa.top);
 
-    let card = CARD.get();
     canvas.present(card, x, y);
     ShowWindow(card, SW_SHOWNOACTIVATE);
 }
@@ -575,6 +594,7 @@ unsafe fn open_provider(id: &str) {
         let st = STATE.lock().unwrap();
         (st[row].open, st[row].custom_url.clone())
     };
+    let _com = ShellApartment::enter();
     if click == Click::Cli {
         if let Some(command) = providers::catalog::command(id) {
             let args = wide(&format!("/d /k {command}"));
@@ -715,7 +735,8 @@ fn log_event(event: &str) {
 unsafe fn hide_card() {
     HOVER.set(false);
     HOVER_CELL.set(None);
-    ShowWindow(CARD.get(), SW_HIDE);
+    let card = CARD.replace(null_mut());
+    if !card.is_null() { DestroyWindow(card); }
 }
 
 unsafe fn work_area(hwnd: HWND) -> RECT {
@@ -839,98 +860,68 @@ unsafe fn refresh_placement(hwnd: HWND) {
 
 // ---- right-click menu -------------------------------------------------------
 
-const ID_REFRESH: usize = 1;
-const ID_TOPMOST: usize = 2;
-const ID_STARTUP: usize = 3;
+const ID_SETTINGS: usize = 1;
+const ID_REFRESH: usize = 2;
+const ID_HIDE: usize = 3;
 const ID_EXIT: usize = 4;
-const ID_HIDE: usize = 5;
 
-unsafe fn show_menu(hwnd: HWND) {
-    let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-    let m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, ID_REFRESH, wide("Refresh now").as_ptr());
-    let actions = {
-        let prefs = PREFS.lock().unwrap().clone();
-        menu::add_to(m, &STATE.lock().unwrap(), &prefs)
-    };
-    AppendMenuW(m, MF_SEPARATOR, 0, null());
-    AppendMenuW(m, MF_STRING, ID_HIDE, wide("Hide\tCtrl+Alt+U").as_ptr());
-    AppendMenuW(m, MF_STRING | check(TOPMOST.get()), ID_TOPMOST, wide("Always on top").as_ptr());
-    AppendMenuW(m, MF_STRING | check(startup_enabled()), ID_STARTUP, wide("Start with Windows").as_ptr());
-    AppendMenuW(m, MF_SEPARATOR, 0, null());
-    AppendMenuW(m, MF_STRING, ID_EXIT, wide("Exit").as_ptr());
+struct ShellApartment(bool);
 
-    let mut pt: POINT = zeroed();
-    GetCursorPos(&mut pt);
-    SetForegroundWindow(hwnd);
-    let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null()) as usize;
-    DestroyMenu(m);
+impl ShellApartment {
+    fn enter() -> Self {
+        Self(unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _) } >= 0)
+    }
+}
 
-    match cmd {
-        ID_REFRESH => spawn_fetch(),
-        ID_HIDE => hide_pill(hwnd),
-        ID_TOPMOST => {
-            let on = !TOPMOST.get();
-            TOPMOST.set(on);
-            let z = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-            SetWindowPos(hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-        ID_STARTUP => set_startup(!startup_enabled()),
-        ID_EXIT => {
-            DestroyWindow(hwnd);
-        }
-        _ => {
-            if let Some(action) = menu::Action::resolve(&actions, cmd) {
-                change_preferences(action);
-            }
+impl Drop for ShellApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
         }
     }
 }
 
-unsafe fn change_preferences(action: menu::Action) {
-    use menu::Action;
-    if let Action::OpenData = action {
-        let folder = providers::browser_data_file("usage");
-        if std::fs::create_dir_all(&folder).is_ok() {
-            if let Some(root) = folder.parent() {
-                ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&root.to_string_lossy()).as_ptr(), null(), null(), SW_SHOWNORMAL);
-            }
-        }
-        return;
+unsafe fn open_settings_page() {
+    let _com = ShellApartment::enter();
+    if let Ok(url) = settings_web::open() {
+        let opened = ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&url).as_ptr(), null(), null(), SW_SHOWNORMAL);
+        if opened as isize > 32 { return; }
     }
-    if let Action::EditCustom = action {
-        let path = providers::browser_data_file("providers.json");
-        if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
-        if !path.exists() {
-            let sample = "{\n  \"my-ai\": { \"name\": \"My AI\", \"url\": \"https://example.com/\" }\n}\n";
-            if let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-                let _ = file.write_all(sample.as_bytes());
-            }
-        }
-        let file = wide(&format!("\"{}\"", path.display()));
-        ShellExecuteW(null_mut(), wide("open").as_ptr(), wide("notepad.exe").as_ptr(), file.as_ptr(), null(), SW_SHOWNORMAL);
-        return;
+    MessageBoxW(pill_hwnd(), wide("Halo could not open settings in your browser.").as_ptr(),
+        wide("Halo").as_ptr(), MB_OK | MB_ICONERROR);
+}
+
+unsafe fn show_menu(hwnd: HWND) {
+    let menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, ID_SETTINGS, wide("Settings…").as_ptr());
+    AppendMenuW(menu, MF_STRING, ID_REFRESH, wide("Refresh now").as_ptr());
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    AppendMenuW(menu, MF_STRING, ID_HIDE, wide("Hide\tCtrl+Alt+U").as_ptr());
+    AppendMenuW(menu, MF_STRING, ID_EXIT, wide("Exit").as_ptr());
+
+    let mut pt: POINT = zeroed();
+    GetCursorPos(&mut pt);
+    SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null()) as usize;
+    DestroyMenu(menu);
+
+    match cmd {
+        ID_SETTINGS => open_settings_page(),
+        ID_REFRESH => spawn_fetch(),
+        ID_HIDE => hide_pill(hwnd),
+        ID_EXIT => { DestroyWindow(hwnd); }
+        _ => {}
     }
+}
+
+unsafe fn reload_preferences() {
+    let next = Preferences::load();
     let before = PREFS.lock().unwrap().clone();
-    let mut next = before.clone();
-    match &action {
-        Action::Toggle(id) => next.toggle(id),
-        Action::Layout(layout) => next.layout = *layout,
-        Action::Detail(detail) => next.detail = *detail,
-        Action::Summary(summary) => next.summary = *summary,
-        Action::Click(id, click) => next.providers.entry(id.clone()).or_default().click = *click,
-        Action::Source(id, source) => next.providers.entry(id.clone()).or_default().source = *source,
-        Action::Reload => next = Preferences::load(),
-        Action::OpenData | Action::EditCustom => return,
-    }
-    if !matches!(action, Action::Reload) && next.save().is_err() {
-        MessageBoxW(pill_hwnd(), wide("Halo could not save the preferences file.").as_ptr(), wide("Halo").as_ptr(), MB_OK | MB_ICONERROR);
-        return;
-    }
-    let refetch = before.visible != next.visible || matches!(action, Action::Source(..) | Action::Reload);
-    if refetch {
+    if before == next { return; }
+    let mut refetch = before.visible != next.visible;
+    {
         let mut st = STATE.lock().unwrap();
-        apply_custom_rows(&mut st, &next);
+        apply_provider_preferences(&mut st, &next);
         for status in st.iter_mut() {
             let source = next.provider(&status.id).source;
             if source != before.provider(&status.id).source {
@@ -939,11 +930,20 @@ unsafe fn change_preferences(action: menu::Action) {
                 status.error = None;
                 status.updated_at = None;
                 status.open_only = source == Source::Shortcut || source == Source::Automatic && !providers::has_automatic_usage(&status.id);
+                refetch |= next.enabled(&status.id);
             }
         }
     }
+    let topmost = next.topmost;
     *PREFS.lock().unwrap() = next;
+    if TOPMOST.replace(topmost) != topmost {
+        let z = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        for hwnd in [pill_hwnd(), CARD.get()].into_iter().filter(|hwnd| !hwnd.is_null()) {
+            SetWindowPos(hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
     render_pill();
+    render_card();
     restore_topmost(pill_hwnd());
     if refetch { spawn_fetch(); }
 }

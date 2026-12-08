@@ -32,10 +32,11 @@ settings_values!(Summary, Weekly = "weekly", Tightest = "tightest");
 settings_values!(Click, Automatic = "automatic", Browser = "browser", Desktop = "desktop", Cli = "cli", None = "none");
 settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Api = "api", File = "file", Shortcut = "shortcut");
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct ProviderSettings {
     pub click: Click,
     pub source: Source,
+    pub color: Option<u32>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -44,12 +45,13 @@ pub struct CustomProvider {
     pub url: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Preferences {
     pub visible: Vec<String>,
     pub layout: Layout,
     pub detail: Detail,
     pub summary: Summary,
+    pub topmost: bool,
     pub providers: BTreeMap<String, ProviderSettings>,
     pub custom: BTreeMap<String, CustomProvider>,
 }
@@ -61,6 +63,7 @@ impl Default for Preferences {
             layout: Layout::Vertical,
             detail: Detail::All,
             summary: Summary::Weekly,
+            topmost: true,
             providers: BTreeMap::new(),
             custom: BTreeMap::new(),
         }
@@ -76,13 +79,14 @@ impl Preferences {
         Self::parse(value, custom)
     }
 
-    fn parse(value: Value, custom: Value) -> Self {
+    pub fn parse(value: Value, legacy_custom: Value) -> Self {
         let mut result = Self::default();
         result.layout = Layout::read(value["layout"].as_str());
         result.detail = Detail::read(value["detail"].as_str());
         result.summary = Summary::read(value["summary"].as_str());
+        result.topmost = value["topmost"].as_bool().unwrap_or(true);
         let known: Vec<_> = providers::all().iter().map(|entry| entry.id()).collect();
-        if let Some(definitions) = custom.as_object() {
+        if let Some(definitions) = value.get("custom").unwrap_or(&legacy_custom).as_object() {
             for (id, entry) in definitions {
                 if id.is_empty() || id.len() > 30 || known.contains(&id.as_str()) ||
                     !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') { continue; }
@@ -110,9 +114,11 @@ impl Preferences {
                 if !known.contains(&id.as_str()) && !result.custom.contains_key(id) { continue; }
                 let source = Source::read(entry["source"].as_str());
                 let click = Click::read(entry["click"].as_str());
+                let color = entry["color"].as_str().and_then(parse_color);
                 result.providers.insert(id.clone(), ProviderSettings {
                     click,
                     source: if sources(id).contains(&source) { source } else { Source::Automatic },
+                    color,
                 });
             }
         }
@@ -127,33 +133,42 @@ impl Preferences {
         self.visible.iter().any(|item| item == id)
     }
 
-    pub fn toggle(&mut self, id: &str) {
-        if self.enabled(id) {
-            self.visible.retain(|item| item != id);
-        } else {
-            self.visible.push(id.to_string());
-        }
-    }
-
-    pub fn save(&self) -> std::io::Result<()> {
+    pub fn to_json(&self) -> Value {
         let providers: serde_json::Map<_, _> = self.providers.iter().map(|(id, p)| {
-            (id.clone(), json!({ "click": p.click.key(), "source": p.source.key() }))
+            (id.clone(), json!({ "click": p.click.key(), "source": p.source.key(), "color": p.color.map(color_hex) }))
         }).collect();
-        let value = json!({
+        let custom: serde_json::Map<_, _> = self.custom.iter().map(|(id, p)| {
+            (id.clone(), json!({ "name": p.name, "url": p.url }))
+        }).collect();
+        json!({
             "visible": self.visible,
             "layout": self.layout.key(),
             "detail": self.detail.key(),
             "summary": self.summary.key(),
+            "topmost": self.topmost,
             "providers": providers,
-        });
+            "custom": custom,
+        })
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
         let path = providers::browser_data_file("preferences.json");
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let temporary = path.with_extension("tmp");
-        std::fs::write(&temporary, serde_json::to_vec_pretty(&value)?)?;
+        std::fs::write(&temporary, serde_json::to_vec_pretty(&self.to_json())?)?;
         std::fs::rename(&temporary, &path)
     }
+}
+
+pub fn color_hex(color: u32) -> String {
+    format!("#{:06X}", color & 0x00FF_FFFF)
+}
+
+fn parse_color(s: &str) -> Option<u32> {
+    let rgb = s.strip_prefix('#').filter(|rgb| rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    u32::from_str_radix(rgb, 16).ok().map(|color| color | 0xFF00_0000)
 }
 
 pub fn sources(id: &str) -> &'static [Source] {
@@ -204,5 +219,20 @@ mod tests {
         assert_eq!(prefs.provider("local").source, Source::Automatic);
         assert!(allows_browser("cursor", &prefs));
         assert!(!allows_browser("local", &prefs));
+    }
+
+    #[test]
+    fn settings_round_trip_preserves_hidden_apps_and_custom_colors() {
+        let legacy = json!({"mine":{"name":"My local app","url":"http://localhost:9000/"}});
+        let input = json!({
+            "visible":["muse","mine"], "topmost":false, "layout":"compact",
+            "providers":{"muse":{"click":"browser","color":"#18c79c"},
+                "mine":{"color":"#ff220000"},"cursor":{"source":"browser","color":"#9988cc"}}
+        });
+        let saved = Preferences::parse(input, legacy);
+        assert_eq!(saved.provider("muse").color, Some(0xFF18_C79C));
+        assert_eq!(saved.provider("mine").color, None);
+        assert!(!saved.enabled("cursor"));
+        assert!(Preferences::parse(saved.to_json(), Value::Null) == saved);
     }
 }
