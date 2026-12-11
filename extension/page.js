@@ -53,7 +53,7 @@
   }
 
   function send(d) {
-    if (signal.aborted || !d?.usage) return;
+    if (signal.aborted) return;
     const total = Number(d.topupTotal);
     const balance = Number(d.topupBalance);
     const left = /\(([^)]*?)\s+left\)/.exec(d.topupRowValueLabel || "");
@@ -70,6 +70,10 @@
       },
       location.origin
     );
+  }
+
+  function syncError(error, detail) {
+    if (!signal.aborted) window.postMessage({ __halo: "muse-sync-error", error, detail }, location.origin);
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -102,9 +106,16 @@
       if (!fetcher) c.getQueryCache().getAll().forEach(remember);
       if (!fetcher) await primeViaSettings(c);
       if (signal.aborted || !fetcher) return;
-      send(await c.fetchQuery({ queryKey: fetcher.key, queryFn: fetcher.fn, staleTime: 0 }));
-    } catch (e) {
-      /* Muse offline or signed out; try again next tick */
+      const data = await c.fetchQuery({ queryKey: fetcher.key, queryFn: fetcher.fn, staleTime: 0 });
+      if (Number.isFinite(data?.usage?.percentUsed) && data.usage.percentUsed >= 0 && data.usage.percentUsed <= 100) {
+        send(data);
+      } else {
+        syncError("unreadable", "invalid_response");
+      }
+    } catch (failure) {
+      const status = failure?.status ?? failure?.response?.status;
+      const signedOut = status === 401 || status === 403;
+      syncError(signedOut ? "signed_out" : "unreadable", signedOut ? "authentication" : "request_failed");
     } finally {
       refreshing = false;
     }

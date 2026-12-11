@@ -182,6 +182,16 @@ impl Canvas {
 
     #[allow(clippy::too_many_arguments)]
     pub fn text(&self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, bold: bool, color: u32, align: Align) {
+        self.draw_text(s, x, y, w, h, size, bold, color, align, StringFormatFlagsNoWrap);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn wrapped_text(&self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, color: u32) {
+        self.draw_text(s, x, y, w, h, size, false, color, Align::Left, 0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text(&self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, bold: bool, color: u32, align: Align, flags: i32) {
         unsafe {
             let face = wide(if bold { "Segoe UI Semibold" } else { "Segoe UI" });
             let mut family = null_mut();
@@ -189,7 +199,7 @@ impl Canvas {
             let mut font = null_mut();
             GdipCreateFont(family, size, FontStyleRegular, UnitPixel, &mut font);
             let mut fmt = null_mut();
-            GdipCreateStringFormat(StringFormatFlagsNoWrap, 0, &mut fmt);
+            GdipCreateStringFormat(flags, 0, &mut fmt);
             GdipSetStringFormatAlign(
                 fmt,
                 match align {

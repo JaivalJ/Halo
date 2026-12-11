@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const fs = require("node:fs");
+const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
@@ -15,6 +16,7 @@ const temp = fs.realpathSync(os.tmpdir());
 const appdata = fs.mkdtempSync(path.join(temp, "halo-settings-test-"));
 const halo = path.join(appdata, "Halo");
 const prefsFile = path.join(halo, "preferences.json");
+const updateFile = path.join(halo, "update-check.json");
 const codexHome = path.join(appdata, "codex");
 const env = {
   ...process.env, APPDATA: appdata, CODEX_HOME: codexHome,
@@ -22,6 +24,10 @@ const env = {
 };
 let processHandle;
 let base;
+const updateRequests = [];
+const release = "v0.10.0";
+const unreadable = "Couldn't read Gemini's usage. The site may have changed; check for a Halo update.";
+const signedOut = "Sign in to Gemini in Chrome to update.";
 
 async function start() {
   processHandle = spawn(exe, ["--settings-host-url"], { env, windowsHide: true });
@@ -78,6 +84,11 @@ function connect(version = bundledVersion) {
   assert.equal(native({ provider: "gemini", five_hour: { used_percent: 32 }, weekly: { used_percent: 8 } }), true);
 }
 
+async function checkForUpdates() {
+  const worker = spawn(exe, ["--check-updates"], { env, windowsHide: true, stdio: "ignore", timeout: 7000 });
+  assert.deepEqual(await once(worker, "exit", { signal: AbortSignal.timeout(8000) }), [0, null]);
+}
+
 async function testServer() {
   await start();
   const fresh = await get("api/state");
@@ -89,6 +100,11 @@ async function testServer() {
   assert.equal(fresh.setup.bundled_extension_version, fs.existsSync(chromeManifest) ? bundledVersion : null);
   assert.equal(fresh.setup.readings.gemini.sampled_at, null);
   assert.deepEqual(fresh.preferences.visible, defaults);
+  assert.equal(fresh.preferences.alerts, "90");
+  assert.equal(fresh.preferences.check_for_updates, false);
+  await checkForUpdates();
+  assert.deepEqual(updateRequests, []);
+  assert.equal(fs.existsSync(updateFile), false);
   assert.equal(native({ action: "usage-enabled", provider: "muse" }), false);
   assert.equal(fresh.catalog.length, 51);
   assert.equal(fresh.catalog.filter(app => app.sources.includes("api")).length, 23);
@@ -132,12 +148,27 @@ async function testServer() {
   assert.equal(connection.bundled_extension_version, fresh.setup.bundled_extension_version);
   assert.ok(connection.checked_at > 0);
   assert.ok(connection.readings.gemini.sampled_at >= connection.checked_at);
-  assert.deepEqual(Object.keys(connection.readings.gemini).sort(), ["sampled_at", "url"]);
+  assert.deepEqual(Object.keys(connection.readings.gemini).sort(), ["sampled_at", "sync_error", "url"]);
+  const geminiFile = path.join(halo, "gemini.json");
+  assert.equal(native({ provider: "gemini", error: "unreadable", detail: "invalid_response" }), true);
+  const failed = JSON.parse(fs.readFileSync(geminiFile, "utf8"));
+  assert.equal(failed.updated_at, connection.readings.gemini.sampled_at);
+  assert.equal(failed.weekly.used_percent, 8);
+  assert.equal(failed.sync_error.error, "unreadable");
+  assert.equal(failed.sync_error.detail, "invalid_response");
+  assert.ok(failed.sync_error.at >= failed.updated_at);
+  assert.equal((await get("api/setup")).readings.gemini.sync_error, unreadable);
+  assert.equal(native({ provider: "gemini", error: "signed_out", detail: "authentication" }), true);
+  assert.equal((await get("api/setup")).readings.gemini.sync_error, signedOut);
+  assert.equal(native({ provider: "gemini", weekly: { used_percent: 9 } }), true);
+  assert.equal((await get("api/setup")).readings.gemini.sync_error, null);
+  assert.equal(JSON.parse(fs.readFileSync(geminiFile, "utf8")).sync_error, undefined);
 
   const edited = structuredClone(fresh);
   Object.assign(edited.preferences, {
     visible: ["gemini", "workspace-qa", "muse"],
     layout: "compact", detail: "hovered", summary: "tightest", topmost: false,
+    alerts: "80", check_for_updates: true,
     providers: { gemini: { click: "browser", color: "#136F63", source: "file" } },
     custom: { "workspace-qa": { name: "Workspace QA", url: "https://example.org/" } },
   });
@@ -152,12 +183,21 @@ async function testServer() {
   assert.equal((await post("api/preferences", edited)).status, 409);
   assert.equal(native({ provider: "gemini", weekly: { used_percent: 80 } }), false);
   assert.equal(native({ action: "usage-enabled", provider: "muse" }), true);
+  await Promise.all([checkForUpdates(), checkForUpdates()]);
+  assert.deepEqual(updateRequests, [["GET", "/latest"]]);
+  assert.ok(JSON.parse(fs.readFileSync(updateFile, "utf8")).checked_at > 0);
+  assert.deepEqual((await get("api/setup")).update, {
+    label: "Update available: " + release,
+    url: "https://github.com/JaivalJ/Halo/releases/tag/" + release,
+  });
 
   await stop();
   await start();
   const reread = await get("api/state");
   assert.equal(reread.first_run, false);
   assert.deepEqual(reread.preferences, edited.preferences);
+  await checkForUpdates();
+  assert.equal(updateRequests.length, 1);
   reread.preferences.visible = [];
   assert.equal((await post("api/preferences", reread)).status, 200);
   assert.deepEqual((await get("api/state")).preferences.visible, []);
@@ -169,6 +209,9 @@ async function testServer() {
   const migrated = await get("api/state");
   assert.deepEqual(migrated.preferences.visible, ["workspace-qa", "claude"]);
   assert.deepEqual(migrated.preferences.custom, edited.preferences.custom);
+  assert.equal(migrated.preferences.alerts, "90");
+  assert.equal(migrated.preferences.check_for_updates, false);
+  assert.equal(migrated.setup.update, null);
   assert.equal(migrated.preferences.layout, "horizontal");
   const original = JSON.stringify({ visible: ["claude", "codex", "muse", "gemini"] });
   fs.writeFileSync(prefsFile, original);
@@ -211,6 +254,8 @@ async function testBrowser(modulePath) {
     await heading("Connect your apps").waitFor();
     const welcome = page.locator("#first-run-welcome");
     await welcome.getByText(/Halo is a small widget/).waitFor();
+    const welcomeUpdates = welcome.getByRole("checkbox", { name: /Tell me when a new Halo version/ });
+    assert.equal(await welcomeUpdates.isChecked(), false);
     assert.equal(await welcome.locator("li").count(), 3);
     const chromeSetup = page.locator("#setup-chrome");
     assert.equal(await chromeSetup.getAttribute("open"), "");
@@ -308,10 +353,35 @@ async function testBrowser(modulePath) {
     assert.equal(native({ action: "connection-check", version: bundledVersion }), true);
     await page.evaluate(() => { window.haloTestExtensionVersion = "0.6.1"; });
     await expectOutdated("0.6.1");
-    await expectCurrent("0.6.10");
+    await expectCurrent("0.7.10");
     assert.equal(await chromeSetup.getAttribute("open"), null);
     assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), false);
     assert.equal(await page.getByRole("button", { name: "Open Gemini in Chrome" }).getAttribute("class"), "primary");
+    assert.equal(native({ provider: "gemini", error: "unreadable", detail: "invalid_response" }), true);
+    await click("Check connection");
+    await instructions.getByText(unreadable, { exact: true }).waitFor();
+    await welcomeUpdates.check();
+    await click("Save changes");
+    const bannerLink = page.getByRole("link", { name: "Update available: " + release });
+    await bannerLink.waitFor();
+    assert.equal(await bannerLink.getAttribute("href"), "https://github.com/JaivalJ/Halo/releases/tag/" + release);
+    await nav("Widget");
+    await page.locator('[data-app="gemini"]').getByText(unreadable, { exact: true }).waitFor();
+    const alerts = page.getByLabel("Alerts", { exact: true });
+    const updates = page.getByRole("checkbox", { name: "Check for updates", exact: true });
+    assert.equal(await alerts.inputValue(), "90");
+    assert.equal(await updates.isChecked(), true);
+    await alerts.selectOption("off");
+    await updates.uncheck();
+    await save();
+    const preferences = (await get("api/state")).preferences;
+    assert.equal(preferences.alerts, "off");
+    assert.equal(preferences.check_for_updates, false);
+    await bannerLink.waitFor({ state: "hidden" });
+    assert.equal(native({ provider: "gemini", weekly: { used_percent: 8 } }), true);
+    await nav("Connect apps");
+    await page.getByLabel("App to connect").selectOption("gemini");
+    await instructions.getByText(unreadable, { exact: true }).waitFor({ state: "hidden" });
     await page.getByLabel("App to connect").selectOption("perplexity");
     await page.getByText(/keep working in Comet or the desktop app/).waitFor();
     await nav("App library");
@@ -575,10 +645,19 @@ async function testBrowser(modulePath) {
 }
 
 async function main() {
+  const updates = http.createServer((request, response) => {
+    updateRequests.push([request.method, request.url]);
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ tag_name: release }));
+  });
   try {
+    updates.listen(0, "127.0.0.1");
+    await once(updates, "listening");
+    env.HALO_UPDATE_ENDPOINT = "http://127.0.0.1:" + updates.address().port + "/latest";
     await testServer();
     if (process.env.HALO_PLAYWRIGHT) await testBrowser(process.env.HALO_PLAYWRIGHT);
   } finally {
+    updates.close();
     await stop();
     const resolved = fs.realpathSync(appdata);
     assert.equal(path.dirname(resolved), temp);

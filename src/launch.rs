@@ -28,6 +28,16 @@ pub fn settings_url(url: &str) -> io::Result<()> {
     child.stdin.take().ok_or_else(|| io::Error::other("Missing launch pipe"))?.write_all(url.as_bytes())
 }
 
+pub fn open_update() -> io::Result<()> {
+    worker("--open-update")?.spawn().map(drop)
+}
+
+pub fn run_open_update() {
+    if let Some((_, url)) = crate::updates::available() {
+        shell_open(&url, None, false);
+    }
+}
+
 struct ShellApartment(bool);
 
 impl ShellApartment {
@@ -69,7 +79,9 @@ pub fn message(text: &str) {
 pub fn run_settings_url() {
     let mut url = String::new();
     let read = io::stdin().take(256).read_to_string(&mut url).is_ok();
-    if read && url.starts_with("http://127.0.0.1:") && shell_open(&url, None, true) {
+    if read && url.starts_with("http://127.0.0.1:")
+        && (setup_chrome(&url) || shell_open(&url, None, true))
+    {
         return;
     }
     message("Halo could not open settings in your browser.");

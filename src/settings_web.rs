@@ -229,6 +229,7 @@ fn setup_state() -> Value {
     let extension_present = manifest_path.as_ref().is_some_and(|path| path.is_file());
     let manifest = manifest_path.and_then(|path| std::fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
+    let apps = providers::all();
     let readings: serde_json::Map<_, _> = BROWSER_PAGES.iter().map(|&(id, url)| {
         use providers::Provider;
         let sample = match id {
@@ -237,7 +238,10 @@ fn setup_state() -> Value {
             _ => providers::cached::web(id),
         };
         let timestamp = sample.ok().and_then(|usage| usage.sampled_at);
-        (id.to_string(), json!({"url":url, "sampled_at":timestamp}))
+        let error = crate::sync_status::current(id).and_then(|error| {
+            apps.iter().find(|app| app.id() == id).map(|app| error.message(app.name()))
+        });
+        (id.to_string(), json!({"url":url, "sampled_at":timestamp, "sync_error":error}))
     }).collect();
     let cli: serde_json::Map<_, _> = ["claude", "codex"].into_iter().filter_map(|id| {
         let (command, signed_in) = cli_login(id)?;
@@ -247,12 +251,14 @@ fn setup_state() -> Value {
         providers::accounts::key_name(app.id)?;
         Some((app.id.into(), json!(providers::accounts::has_key(app.id))))
     }).collect();
+    let update = Preferences::load().check_for_updates.then(crate::updates::available).flatten()
+        .map(|(label, url)| json!({"label": label, "url": url}));
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
         "extension_id": crate::native_host::EXTENSION_ID,
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
-        "readings": readings, "cli": cli, "api": api,
+        "readings": readings, "cli": cli, "api": api, "update": update,
     })
 }
 

@@ -66,6 +66,7 @@ async function runContentScript(html, {
       return response;
     },
     chrome: { runtime: { sendMessage: async message => {
+      if (message.type === "usage-enabled") return { ok: true };
       messages.push(message);
       return { ok: true };
     } } },
@@ -203,8 +204,11 @@ async function main() {
     type: "gemini-usage", usage: { weekly: usage.weekly },
   }]);
   assert.deepEqual((await runContentScript(html, { focused: false })).requests, []);
-  assert.deepEqual((await runContentScript(html, { responseOrigin: "https://accounts.google.com" })).messages, []);
-  assert.deepEqual((await runContentScript("<script>invalid</script>")).messages, []);
+  const signedOut = { type: "sync-error", error: "signed_out", detail: "authentication" };
+  assert.deepEqual((await runContentScript(html, { responseOrigin: "https://accounts.google.com" })).messages, [signedOut]);
+  assert.deepEqual((await runContentScript("<script>invalid</script>")).messages, [
+    { type: "sync-error", error: "unreadable", detail: "invalid_response" },
+  ]);
   const partial = await runContentScript(usagePage([
     { poolType: "GXU_FIVE_HOURLY", percentageUsed: null },
     { poolType: "GXU_WEEKLY", percentageUsed: 0 },
@@ -270,10 +274,14 @@ async function main() {
   assert.equal(presence.installed, true);
   assert.equal(presence.version, JSON.parse(source("manifest.json")).version);
   listener(messages[0], { origin, frameId: 1 });
+  listener(signedOut, { origin, frameId: 1 });
+  listener(signedOut, { origin: "https://elsewhere.example", frameId: 0 });
   listener(messages[0], { origin: "https://muse.ai", frameId: 0 });
   assert.equal(nativeMessages.length, 0);
   let reply;
   assert.equal(listener(messages[0], { origin, frameId: 0 }, response => { reply = response; }), true);
+  assert.equal(reply.ok, true);
+  assert.equal(listener({ ...signedOut, provider: "muse" }, { origin, frameId: 0 }, response => { reply = response; }), true);
   assert.equal(reply.ok, true);
   assert.equal(listener({ type: "muse-usage", usage: {
     provider: "gemini", weekly_used_percent: 31, plan: "Pro",
@@ -282,8 +290,10 @@ async function main() {
   const routed = JSON.parse(JSON.stringify(nativeMessages));
   assert.deepEqual(routed, [
     ["com.halo.muse", { provider: "gemini", ...usage }],
+    ["com.halo.muse", { provider: "gemini", error: "signed_out", detail: "authentication" }],
     ["com.halo.muse", { weekly_used_percent: 31, plan: "Pro" }],
   ]);
+  const [[, geminiReading], [, geminiError], [, museReading]] = routed;
 
   const oldMusePage = { __halo: "muse", usage: { weekly_used_percent: 31 } };
   const museMessages = [];
@@ -342,13 +352,15 @@ async function main() {
     };
     const geminiFile = path.join(appdata, "Halo", "gemini.json");
     const readJson = file => JSON.parse(fs.readFileSync(file, "utf8"));
-    assert.equal(send(routed[0][1]), true);
+    assert.equal(send(geminiReading), true);
     const first = readJson(geminiFile);
     assert.deepEqual(first.five_hour, usage.five_hour);
     assert.deepEqual(first.weekly, usage.weekly);
     assert.equal(typeof first.updated_at, "number");
     assert.equal(send({ provider: "gemini", weekly: { used_percent: 101 } }), false);
     assert.deepEqual(readJson(geminiFile), first);
+    assert.equal(send(geminiError), true);
+    assert.equal(readJson(geminiFile).sync_error.error, "signed_out");
     assert.equal(send({ provider: "gemini", weekly: { used_percent: 0 }, extra: "discarded" }), true);
     const second = readJson(geminiFile);
     assert.deepEqual(second.weekly, { used_percent: 0, resets_at: null });
@@ -356,7 +368,7 @@ async function main() {
     // Muse is no longer on a fresh widget; opt in before routing its reading.
     fs.writeFileSync(path.join(appdata, "Halo", "preferences.json"),
       JSON.stringify({ visible: ["codex", "claude", "gemini", "muse"] }));
-    assert.equal(send(routed[1][1]), true);
+    assert.equal(send(museReading), true);
     assert.equal(readJson(path.join(appdata, "Halo", "muse.json")).weekly_used_percent, 31);
     assert.deepEqual(readJson(geminiFile), second);
   } finally {

@@ -102,18 +102,39 @@ pub fn run_worker() {
     let _ = output.flush();
 }
 
+pub fn latest_release() -> Result<String, Error> {
+    const HEADERS: &[(&str, &str)] = &[("Accept", "application/vnd.github+json")];
+    match std::env::var("HALO_UPDATE_ENDPOINT") {
+        Ok(url) => {
+            // The override is for local fixtures and may never contact another server.
+            let (port, path) = url.strip_prefix("http://127.0.0.1:")
+                .and_then(|rest| rest.split_once('/')).ok_or(Error::Network)?;
+            let port = port.parse::<u16>().ok().filter(|port| *port > 0).ok_or(Error::Network)?;
+            if path.chars().any(char::is_control) { return Err(Error::Network); }
+            request_get("127.0.0.1", &format!("/{path}"), HEADERS, port, 0)
+        }
+        Err(std::env::VarError::NotPresent) => direct_get("api.github.com", "/repos/JaivalJ/Halo/releases/latest", HEADERS),
+        Err(_) => Err(Error::Network),
+    }
+}
+
 fn direct_get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String, Error> {
+    request_get(host, path, headers, INTERNET_DEFAULT_HTTPS_PORT as u16, WINHTTP_FLAG_SECURE)
+}
+
+fn request_get(host: &str, path: &str, headers: &[(&str, &str)], port: u16, flags: u32) -> Result<String, Error> {
     unsafe {
+        let proxy = if flags == 0 { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY };
         let session = check(WinHttpOpen(
             wide("halo/0.1").as_ptr(),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            proxy,
             null(),
             null(),
             0,
         ))?;
         WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 15_000);
 
-        let conn = check(WinHttpConnect(session.0, wide(host).as_ptr(), INTERNET_DEFAULT_HTTPS_PORT as _, 0))?;
+        let conn = check(WinHttpConnect(session.0, wide(host).as_ptr(), port, 0))?;
         let req = check(WinHttpOpenRequest(
             conn.0,
             wide("GET").as_ptr(),
@@ -121,7 +142,7 @@ fn direct_get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String
             null(),
             null(),
             null(),
-            WINHTTP_FLAG_SECURE,
+            flags,
         ))?;
         let redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         ok(WinHttpSetOption(

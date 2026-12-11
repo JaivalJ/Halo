@@ -11,6 +11,8 @@ async function forwardMuseMessage(e) {
     let message;
     if (d.__halo === "muse") {
       message = { type: "muse-usage", usage: d.usage };
+    } else if (d.__halo === "muse-sync-error") {
+      message = { type: "sync-error", error: d.error, detail: d.detail };
     } else if (d.__halo === "muse-chat" && (d.chat_event === "done" || d.chat_event === "seen")) {
       message = { type: "muse-chat", chat_event: d.chat_event, label: String(d.label || "").slice(0, 200) };
     }

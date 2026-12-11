@@ -24,6 +24,7 @@ async function read(host, responses, enabled = true, page = "/", elements = []) 
       assert.equal(options.redirect, "error");
       calls.push([url.pathname, options]);
       const data = responses[url.pathname];
+      if (typeof data === "number") return { ok: false, status: data };
       return { ok: data !== undefined, json: async () => data };
     },
     chrome: { runtime: { sendMessage: async message => {
@@ -81,14 +82,22 @@ async function main() {
   assert.deepEqual(codex.messages[0].limits, [{ label: "Weekly", used_percent: 50, resets_at: resetSeconds }]);
   assert.equal(codex.calls[1][1].headers.authorization, "Bearer fixture-only");
   assert.equal(JSON.stringify(codex.messages).includes("fixture-only"), false);
+  const signedOut = { type: "sync-error", error: "signed_out", detail: "authentication" };
+  assert.deepEqual((await read("chatgpt.com", { "/api/auth/session": {} })).messages, [signedOut]);
+  assert.deepEqual((await read("claude.ai", { "/api/organizations": 403 })).messages, [signedOut]);
+  assert.deepEqual((await read("claude.ai", { "/api/organizations": 502 })).messages, [
+    { type: "sync-error", error: "unreadable", detail: "http_status" },
+  ]);
+  const badShape = { type: "sync-error", error: "unreadable", detail: "invalid_response" };
+  assert.deepEqual((await read("grok.com", { "/rest/usage/free-usage-gates": {} })).messages, [badShape]);
   const grok = await read("grok.com", {
     "/rest/usage/free-usage-gates": { chat: { allowance: 5, remaining: 2 }, build: { allowance: 0, remaining: 0 } },
   });
-  assert.deepEqual(grok.messages[0].limits, [{ label: "Chat", remaining: 2 }]);
+  assert.deepEqual(grok.messages[0].limits, [{ label: "Chat", remaining: 2, max: 5 }]);
   const mistral = await read("chat.mistral.ai", {
     "/api/trpc/user.limits": { json: [2, 0, [[{ message_send: { remainingPoints: 5, points: 5 } }]]] },
   });
-  assert.deepEqual(mistral.messages[0].limits, [{ label: "Messages", remaining: 5 }]);
+  assert.deepEqual(mistral.messages[0].limits, [{ label: "Messages", remaining: 5, max: 5 }]);
   const credits = {
     innerText: "使用量",
     childElementCount: 0,
@@ -100,7 +109,7 @@ async function main() {
   const conflicting = {
     ...credits, parentElement: { innerText: "使用量\n1.86%\n0.05%\n查看明细" },
   };
-  assert.deepEqual((await read("www.kimi.com", {}, true, "/membership/subscription", [conflicting])).messages, []);
+  assert.deepEqual((await read("www.kimi.com", {}, true, "/membership/subscription", [conflicting])).messages, [badShape]);
   assert.deepEqual((await read("www.kimi.com", {}, true, "/chat", [credits])).messages, []);
 
   const temp = fs.realpathSync(os.tmpdir());
@@ -109,7 +118,7 @@ async function main() {
   try {
     const haloDir = path.join(appdata, "Halo");
     fs.mkdirSync(haloDir);
-    fs.writeFileSync(path.join(haloDir, "preferences.json"), '{"visible":["perplexity","kimi"]}');
+    fs.writeFileSync(path.join(haloDir, "preferences.json"), '{"visible":["perplexity","kimi","grok"]}');
     const exe = process.argv[2] ?? path.join(root, "target", "release", "halo.exe");
     const rejected = spawnSync(exe, ["--http-get"], {
       input: JSON.stringify({ host: "example.org", path: "/", headers: [] }),
@@ -162,6 +171,10 @@ async function main() {
     const cached = JSON.parse(fs.readFileSync(path.join(haloDir, "web-perplexity.json"), "utf8"));
     assert.equal(cached.limits[0].remaining, 23);
     assert.equal(cached.limits[1].remaining, 0);
+    assert.equal(send({ ...grok.messages[0], action: "web-usage", provider: "grok" }), true);
+    const grokCache = JSON.parse(fs.readFileSync(path.join(haloDir, "web-grok.json"), "utf8"));
+    assert.equal(grokCache.limits[0].max, 5);
+    assert.equal(send({ provider: "cursor", error: "unreadable" }), false);
     assert.equal(send({ action: "usage-enabled", provider: "kimi" }), true);
     assert.equal(send({ ...kimi.messages[0], action: "web-usage", provider: "kimi" }), true);
     const kimiCache = JSON.parse(fs.readFileSync(path.join(haloDir, "web-kimi.json"), "utf8"));

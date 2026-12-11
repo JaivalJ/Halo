@@ -19,6 +19,8 @@ pub struct Limit {
     /// Short label shown in the widget, e.g. "5h", "7d".
     pub label: String,
     pub reading: Reading,
+    /// Maximum for a count or credit meter, when reported by the source.
+    pub max: Option<f64>,
     /// Unix seconds when this window resets.
     pub resets_at: Option<i64>,
 }
@@ -50,7 +52,7 @@ impl Currency {
 
 impl Limit {
     pub fn percent(label: impl Into<String>, used_percent: f64, resets_at: Option<i64>) -> Self {
-        Self { label: label.into(), reading: Reading::PercentUsed(used_percent), resets_at }
+        Self { label: label.into(), reading: Reading::PercentUsed(used_percent), max: None, resets_at }
     }
 
     pub fn is_session(&self) -> bool {

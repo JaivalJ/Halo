@@ -77,6 +77,12 @@ fn save(v: &Value) -> bool {
     if let Some(event) = v["chat_event"].as_str() {
         return forward_chat_event(event, v);
     }
+    if v.get("error").is_some() {
+        let Some(id) = v["provider"].as_str() else { return false };
+        if !crate::preferences::allows_browser(id, &crate::preferences::Preferences::load()) { return false; }
+        let Some(error) = crate::sync_status::failure(v) else { return false };
+        return save_usage(crate::sync_status::path(id), error, true);
+    }
     if v["action"].as_str() == Some("web-usage") {
         let id = v["provider"].as_str().unwrap_or_default();
         if !crate::providers::has_web_usage(id)
@@ -84,12 +90,12 @@ fn save(v: &Value) -> bool {
             return false;
         }
         let Some(data) = crate::providers::cached::snapshot(v) else { return false };
-        return save_usage(crate::providers::cached::web_path(id), data);
+        return save_usage(crate::providers::cached::web_path(id), data, false);
     }
     if v["provider"].as_str() == Some("gemini") {
         if !crate::preferences::allows_browser("gemini", &crate::preferences::Preferences::load()) { return false; }
         let Some(data) = crate::providers::gemini::snapshot(v) else { return false };
-        return save_usage(crate::providers::gemini::data_file(), data);
+        return save_usage(crate::providers::gemini::data_file(), data, false);
     }
     if !crate::preferences::allows_browser("muse", &crate::preferences::Preferences::load()) { return false; }
     let percent = |k: &str| v[k].as_f64().filter(|x| x.is_finite() && (0.0..=100.0).contains(x));
@@ -110,24 +116,15 @@ fn save(v: &Value) -> bool {
         "extra_left": label("extra_left"),
     });
 
-    save_usage(crate::providers::muse::data_file(), data)
+    save_usage(crate::providers::muse::data_file(), data, false)
 }
 
 fn write_snapshot(path: std::path::PathBuf, data: Value) -> bool {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, data.to_string()).is_err() || std::fs::rename(&tmp, &path).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return false;
-    }
-
-    true
+    crate::snapshot::write(&path, &data).is_ok()
 }
 
-fn save_usage(path: std::path::PathBuf, data: Value) -> bool {
-    if !write_snapshot(path, data) { return false; }
+fn save_usage(path: std::path::PathBuf, data: Value, failed: bool) -> bool {
+    if crate::sync_status::save(&path, data, failed).is_err() { return false; }
     // Tell the widget (if running) to refresh now instead of waiting for its next poll.
     unsafe {
         let pill = FindWindowW(wide("HaloPill").as_ptr(), std::ptr::null());

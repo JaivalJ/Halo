@@ -24,6 +24,10 @@
         <button type="button" data-view="library">App library</button>
         <button type="button" data-view="setup">Connect apps</button>
       </nav>
+      <section id="update-banner" class="update-banner" aria-label="Halo update" hidden>
+        <a id="update-release" class="provider-link" target="_blank" rel="noopener noreferrer"></a>
+        <p>Download and extract the new release. Exit Halo, then open Halo.exe from the new folder. If you loaded the extension manually, open chrome://extensions, remove the old Halo extension, and load the new extension folder.</p>
+      </section>
       <section id="view-widget" hidden>
         <div class="intro">
           <h1 tabindex="-1">Your widget</h1>
@@ -61,6 +65,15 @@
             </select>
           </div>
           <label class="check"><input id="topmost" type="checkbox"> Always on top</label>
+          <div class="field">
+            <label for="alerts">Alerts</label>
+            <select id="alerts">
+              <option value="off">Off</option>
+              <option value="80">When 80% used</option>
+              <option value="90">When 90% used</option>
+            </select>
+          </div>
+          <label class="check"><input id="check-for-updates" type="checkbox"> Check for updates</label>
         </fieldset>
         <div class="startup-setting">
           <label class="check"><input id="startup" type="checkbox"> Start with Windows</label>
@@ -99,6 +112,7 @@
               <li>Right-click the widget any time for Settings. Ctrl+Alt+U shows or hides it.</li>
             </ol>
             <p>ChatGPT, Claude and Gemini are already on your widget. Connect them below or change them in Widget.</p>
+            <label class="check"><input id="welcome-updates" type="checkbox"> Tell me when a new Halo version is out. Halo checks GitHub once a day.</label>
           </div>
         </div>
         <details id="setup-chrome" class="chrome-setup" open>
