@@ -94,7 +94,7 @@ async function testServer() {
   const fresh = await get("api/state");
   assert.equal(fresh.first_run, true);
   assert.equal(fresh.setup.extension_present, fs.existsSync(chromeManifest));
-  assert.equal(fresh.setup.extension_ids.at(-1), "iniinbobdkokjobaopkenhoedkmcbicb");
+  assert.deepEqual(fresh.setup.extension_ids, ["iniinbobdkokjobaopkenhoedkmcbicb"]);
   assert.equal(path.resolve(fresh.setup.extension_folder), extension);
   assert.equal(fresh.setup.chrome_version, null);
   assert.equal(fresh.setup.bundled_extension_version, fs.existsSync(chromeManifest) ? bundledVersion : null);

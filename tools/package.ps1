@@ -2,27 +2,21 @@ param(
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     [switch]$Offline,
     [switch]$BuildOnly,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$PrebuiltExe
 )
 
 $ErrorActionPreference = 'Stop'
-if ($BuildOnly -and $SkipBuild) { throw 'Choose either -BuildOnly or -SkipBuild.' }
+if ($BuildOnly -and ($SkipBuild -or $PrebuiltExe)) { throw '-BuildOnly cannot be combined with -SkipBuild or -PrebuiltExe.' }
 
 function Sign-Halo([string]$File) {
     $template = $env:HALO_SIGN_COMMAND
     if (-not $template) { return }
     $filePath = (Resolve-Path -LiteralPath $File).Path
     $LASTEXITCODE = 0
-    if ($template -eq 'azure') {
-        if (-not $env:HALO_SIGN_DLIB -or -not $env:HALO_SIGN_METADATA) {
-            throw 'Azure signing needs HALO_SIGN_DLIB and HALO_SIGN_METADATA.'
-        }
-        & signtool.exe sign /dlib $env:HALO_SIGN_DLIB /dmdf $env:HALO_SIGN_METADATA /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 $filePath
-    } else {
-        if (-not $template.Contains('{file}')) { throw 'HALO_SIGN_COMMAND needs a {file} placeholder.' }
-        $quoted = "'" + $filePath.Replace("'", "''") + "'"
-        . ([scriptblock]::Create($template.Replace('{file}', $quoted)))
-    }
+    if (-not $template.Contains('{file}')) { throw 'HALO_SIGN_COMMAND needs a {file} placeholder.' }
+    $quoted = "'" + $filePath.Replace("'", "''") + "'"
+    . ([scriptblock]::Create($template.Replace('{file}', $quoted)))
     if ($LASTEXITCODE -ne 0) { throw "Halo signing failed ($LASTEXITCODE)." }
 }
 
@@ -40,7 +34,7 @@ $flags = foreach ($prefix in $prefixes) {
         "--remap-path-prefix=$($prefix.Replace('\', '/'))=/_halo_build"
     }
 }
-if (-not $SkipBuild) {
+if (-not ($SkipBuild -or $PrebuiltExe)) {
     try {
         $env:CARGO_ENCODED_RUSTFLAGS = (@($previousFlags) + $flags | Where-Object { $_ }) -join $separator
         & cargo @build
@@ -50,6 +44,12 @@ if (-not $SkipBuild) {
     }
 }
 if ($BuildOnly) { return }
+if ($PrebuiltExe) {
+    if (-not (Test-Path -LiteralPath $PrebuiltExe -PathType Leaf)) { throw "Prebuilt executable not found: $PrebuiltExe" }
+    $sourceExe = (Resolve-Path -LiteralPath $PrebuiltExe).Path
+} else {
+    $sourceExe = Join-Path $target 'release/halo.exe'
+}
 
 $rustTarget = (rustc -vV | Select-String '^host: ').Line.Substring(6)
 $metadataArgs = @('metadata', '--locked', '--format-version', '1', '--filter-platform', $rustTarget,
@@ -68,7 +68,7 @@ $portable = Join-Path $staging $name
 New-Item -ItemType Directory -Path $portable -Force | Out-Null
 try {
     $exe = Join-Path $portable 'Halo.exe'
-    Copy-Item -LiteralPath (Join-Path $target 'release/halo.exe') -Destination $exe
+    Copy-Item -LiteralPath $sourceExe -Destination $exe
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $portable
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $portable
     Copy-Item -LiteralPath (Join-Path $root 'extension') -Destination $portable -Recurse
@@ -84,7 +84,7 @@ try {
             throw "MIT notice is missing for $($crate.name)"
         }
     }
-    Sign-Halo $exe
+    if (-not $PrebuiltExe) { Sign-Halo $exe }
     Compress-Archive -LiteralPath $portable -DestinationPath $zip -Force
 } finally {
     $resolved = (Resolve-Path -LiteralPath $staging).Path
