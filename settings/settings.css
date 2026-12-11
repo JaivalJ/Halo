@@ -28,6 +28,7 @@ button:disabled { cursor: default; opacity: .54; }
 .save-area { gap: 16px; }
 #save-status { max-width: 30ch; color: var(--secondary); font-size: .81rem; text-align: end; }
 #save-status[data-error="true"], #load-error { color: #a42538; }
+#load-error { width: calc(100% - 36px); max-width: 1072px; margin: 0 auto 10px; padding: 8px 12px; border: 1px solid #ebcbd0; border-radius: 7px; background: #fff2f3; font-size: .86rem; }
 .primary, .secondary { border-radius: 9px; padding: 9px 14px; font-weight: 650; font-size: .86rem; white-space: nowrap; }
 .primary { background: var(--accent); color: #fff; }
 .primary:hover:enabled { background: #262e90; }
@@ -43,6 +44,7 @@ main { max-width: 1136px; margin: 0 auto; padding: 22px 32px 80px; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(2.6rem, 6vw, 4.1rem); font-weight: 730; line-height: 1; letter-spacing: -.061em; }
 .intro p { margin-top: 12px; color: var(--secondary); font-size: 1rem; }
+#first-run-welcome ol { margin: 8px 0; padding-left: 24px; color: var(--secondary); font-size: .91rem; }
 .workspace { display: grid; grid-template-columns: minmax(250px, 340px) minmax(0, 1fr); gap: clamp(24px, 5vw, 62px); align-items: start; }
 .preview-column { min-width: 0; }
 .preview { border-radius: 14px; overflow: hidden; color: #fff; background: #15192b; border: 1px solid #31364e; }
@@ -110,6 +112,7 @@ select, input[type="search"], #custom-form input, .setup-key input { min-height:
 .app-open { background: transparent; color: var(--secondary); padding: 6px; border-radius: 6px; font-size: .79rem; }
 .app-open:hover, .app-open[aria-expanded="true"] { background: #eff0fb; color: #282e83; }
 .setup-open { color: #333990; font-weight: 700; }
+.app-label .widget-connect { justify-self: start; font-size: .75rem; }
 .connect-option { align-self: end; justify-self: start; margin: 8px 0; }
 .color-dot { width: 13px; height: 13px; border: 1px solid #34384d30; border-radius: 50%; background: var(--app-color); }
 .switch { width: 36px; height: 21px; position: relative; appearance: none; margin: 0; border-radius: 20px; background: #c2c6d7; border: 1px solid #a7aec5; }
@@ -133,17 +136,15 @@ select, input[type="search"], #custom-form input, .setup-key input { min-height:
 .app-connection .hint { margin: 8px 0; }
 .setup-method { margin: 13px 0; padding: 13px 15px; border: 1px solid var(--line); border-radius: 9px; }
 .setup-method h3 { font-size: 1rem; }
-.chrome-method-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; }
-.chrome-profile-warning { color: #893d21; font-size: .82rem; font-weight: 600; }
-.chrome-prerequisite { margin: 12px 0; padding: 10px 12px; background: #f3f1e7; border: 1px solid #e8e3cf; border-radius: 7px; }
-.chrome-prerequisite .hint { margin: 0 0 7px; }
+.method-recommended { display: inline-block; margin-left: 8px; color: #155648; font-size: .78rem; }
 .setup-actions { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 9px; }
 .setup-actions button { max-width: 100%; white-space: normal; }
 .setup-actions code { font-size: .8rem; overflow-wrap: anywhere; }
 .setup-manual { margin: 12px 0; padding: 9px 0; }
 .setup-manual summary, .chrome-setup summary { cursor: pointer; color: var(--accent); font-size: .91rem; font-weight: 650; }
-.chrome-setup { border: 1px solid var(--line); border-radius: 9px; margin: 12px 0; padding: 12px 15px; background: #fff; }
+.chrome-setup { border: 1px solid var(--line); border-radius: 9px; margin: 12px 0; padding: 12px 15px; background: #fff; scroll-margin-top: 115px; }
 .chrome-setup > p { margin: 8px 0; }
+.chrome-setup summary .reading-note { display: block; margin: 3px 0 0 14px; }
 .usage-address { display: block; width: 100%; margin-top: 8px; font: .8rem Consolas, monospace; }
 .usage-example { background: #f6f5f0; padding: 9px 12px; border-radius: 6px; overflow: auto; }
 .setup-steps h2 { font-size: 1.04rem; }
@@ -158,6 +159,7 @@ select, input[type="search"], #custom-form input, .setup-key input { min-height:
 .provider-link { color: var(--accent); font-size: .87rem; text-underline-offset: 3px; }
 .reading-note { color: var(--secondary); font-size: .77rem; }
 .reading-note[data-recent="true"] { color: #155648; }
+.reading-note.extension-warning { color: #893d21; }
 
 dialog { color: var(--ink); border: 1px solid var(--line); border-radius: 13px; padding: 20px; width: min(400px, calc(100% - 28px)); }
 dialog::backdrop { background: #14172d80; }

@@ -305,7 +305,7 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if moved {
                     save_pos();
                 } else if PREFS.lock().unwrap().visible.is_empty() {
-                    show_menu(hwnd);
+                    open_settings_page();
                 } else if let Some(cell) = cell_under_cursor(hwnd) {
                     let id = PREFS.lock().unwrap().visible.get(cell).cloned();
                     if let Some(id) = id { open_provider(&id); }

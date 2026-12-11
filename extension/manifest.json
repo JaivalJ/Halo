@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Halo: Usage sync",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Syncs supported AI usage meters to the Halo desktop widget.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAthZWjABsKsAiHZESByvHopW12Tf+E4sThIgaXT7hwfkiRLT55KVVJrJTxbhxsR2cykjGCi4bBzBwHovHg8AnUeRDmn4LJ9fo5jRnNQA878snQzfT59lXynTBuJPzvMuDcTblgZdKnzhYIt7zq9Auy/YfLc7JGXUJX2VzFWA3H7+6IwARs5+HYCDLrKEy6aQEpsz/VrTS17xavES8k8LvQaVIunH2FKB8aeSopnbhFrgDpMPpouTXKOEwKdmGITOr9hoz3XrFpfu67hIhri6+1AfuG9ge47yF5E8Jo/z/4LYh8kw7uefoRWV4Cg+QBHq7mvlIo2iPmxvxUyBw+iCWAQIDAQAB",
   "permissions": ["nativeMessaging"],

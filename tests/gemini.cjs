@@ -268,6 +268,7 @@ async function main() {
   assert.equal(presence, undefined);
   detect({ url: settingsPage, origin: settingsOrigin, frameId: 0 });
   assert.equal(presence.installed, true);
+  assert.equal(presence.version, JSON.parse(source("manifest.json")).version);
   listener(messages[0], { origin, frameId: 1 });
   listener(messages[0], { origin: "https://muse.ai", frameId: 0 });
   assert.equal(nativeMessages.length, 0);
@@ -352,6 +353,9 @@ async function main() {
     const second = readJson(geminiFile);
     assert.deepEqual(second.weekly, { used_percent: 0, resets_at: null });
     assert.deepEqual(Object.keys(second).sort(), ["updated_at", "weekly"]);
+    // Muse is no longer on a fresh widget; opt in before routing its reading.
+    fs.writeFileSync(path.join(appdata, "Halo", "preferences.json"),
+      JSON.stringify({ visible: ["codex", "claude", "gemini", "muse"] }));
     assert.equal(send(routed[1][1]), true);
     assert.equal(readJson(path.join(appdata, "Halo", "muse.json")).weekly_used_percent, 31);
     assert.deepEqual(readJson(geminiFile), second);

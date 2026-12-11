@@ -9,7 +9,8 @@ const { createInterface } = require("node:readline");
 const exe = path.resolve(process.argv[2]);
 const extension = path.join(path.dirname(exe), "extension");
 const chromeManifest = path.join(extension, "manifest.json");
-const defaults = ["claude", "codex", "muse", "gemini"];
+const bundledVersion = JSON.parse(fs.readFileSync(path.join(__dirname, "../extension/manifest.json"), "utf8")).version;
+const defaults = ["codex", "claude", "gemini"];
 const temp = fs.realpathSync(os.tmpdir());
 const appdata = fs.mkdtempSync(path.join(temp, "halo-settings-test-"));
 const halo = path.join(appdata, "Halo");
@@ -72,8 +73,8 @@ function native(payload) {
   return JSON.parse(result.stdout.subarray(4)).ok;
 }
 
-function connect() {
-  assert.equal(native({ action: "connection-check", version: "0.6.0" }), true);
+function connect(version = bundledVersion) {
+  assert.equal(native({ action: "connection-check", version }), true);
   assert.equal(native({ provider: "gemini", five_hour: { used_percent: 32 }, weekly: { used_percent: 8 } }), true);
 }
 
@@ -85,8 +86,10 @@ async function testServer() {
   assert.equal(fresh.setup.extension_id, "iniinbobdkokjobaopkenhoedkmcbicb");
   assert.equal(path.resolve(fresh.setup.extension_folder), extension);
   assert.equal(fresh.setup.chrome_version, null);
+  assert.equal(fresh.setup.bundled_extension_version, fs.existsSync(chromeManifest) ? bundledVersion : null);
   assert.equal(fresh.setup.readings.gemini.sampled_at, null);
   assert.deepEqual(fresh.preferences.visible, defaults);
+  assert.equal(native({ action: "usage-enabled", provider: "muse" }), false);
   assert.equal(fresh.catalog.length, 51);
   assert.equal(fresh.catalog.filter(app => app.sources.includes("api")).length, 23);
   assert.equal(fresh.catalog.find(app => app.id === "codex").related_api, "openai-api");
@@ -103,6 +106,12 @@ async function testServer() {
     assert.equal(response.status, 200, file);
     if (file.endsWith(".png")) assert.equal(response.headers.get("content-type"), "image/png", file);
     const body = Buffer.from(await response.arrayBuffer());
+    if (file === "") {
+      const html = body.toString();
+      assert.match(html, /id="first-run-welcome"[\s\S]*Halo is a small widget/);
+      assert.match(html, /id="setup-chrome"[^>]*\bopen\b[\s\S]*id="setup-app"/);
+    }
+    if (file === "" || file === "settings.js") assert.doesNotMatch(body.toString(), /Usage setup/i);
     if (file === "brands.png") {
       assert.equal(body.readUInt32BE(16), (largestLogoIndex + 1) * 32);
       assert.equal(body.readUInt32BE(20), 32);
@@ -117,9 +126,10 @@ async function testServer() {
   assert.equal((await post("api/connect", unsupported)).status, 400);
   assert.equal(fs.existsSync(prefsFile), false);
   assert.equal(native({ action: "connection-check", version: "not a version" }), false);
-  connect();
+  connect("0.5.1");
   const connection = await get("api/setup");
-  assert.equal(connection.chrome_version, "0.6.0");
+  assert.equal(connection.chrome_version, "0.5.1");
+  assert.equal(connection.bundled_extension_version, fresh.setup.bundled_extension_version);
   assert.ok(connection.checked_at > 0);
   assert.ok(connection.readings.gemini.sampled_at >= connection.checked_at);
   assert.deepEqual(Object.keys(connection.readings.gemini).sort(), ["sampled_at", "url"]);
@@ -141,6 +151,7 @@ async function testServer() {
   assert.deepEqual((await saved.json()).preferences, edited.preferences);
   assert.equal((await post("api/preferences", edited)).status, 409);
   assert.equal(native({ provider: "gemini", weekly: { used_percent: 80 } }), false);
+  assert.equal(native({ action: "usage-enabled", provider: "muse" }), true);
 
   await stop();
   await start();
@@ -159,6 +170,10 @@ async function testServer() {
   assert.deepEqual(migrated.preferences.visible, ["workspace-qa", "claude"]);
   assert.deepEqual(migrated.preferences.custom, edited.preferences.custom);
   assert.equal(migrated.preferences.layout, "horizontal");
+  const original = JSON.stringify({ visible: ["claude", "codex", "muse", "gemini"] });
+  fs.writeFileSync(prefsFile, original);
+  assert.deepEqual((await get("api/state")).preferences.visible, JSON.parse(original).visible);
+  assert.equal(fs.readFileSync(prefsFile, "utf8"), original);
   fs.writeFileSync(prefsFile, JSON.stringify({
     visible: ["workspace-qa", "chatgpt", "claude"],
     providers: { chatgpt: { click: "browser", source: "file", color: "#136F63" } },
@@ -194,17 +209,35 @@ async function testBrowser(modulePath) {
       await page.getByText("Saved to Halo", { exact: true }).waitFor();
     };
     await heading("Connect your apps").waitFor();
+    const welcome = page.locator("#first-run-welcome");
+    await welcome.getByText(/Halo is a small widget/).waitFor();
+    assert.equal(await welcome.locator("li").count(), 3);
     const chromeSetup = page.locator("#setup-chrome");
-    assert.equal(await chromeSetup.isVisible(), false);
-    await page.getByLabel("App to connect").selectOption("gemini");
-    await page.getByText("Waiting for the first reading from Chrome.").waitFor();
+    assert.equal(await chromeSetup.getAttribute("open"), "");
+    const picker = page.getByLabel("App to connect");
+    assert.ok(await chromeSetup.evaluate(el => el.getBoundingClientRect().bottom < document.querySelector("#setup-app").getBoundingClientRect().top));
+    assert.deepEqual(await picker.locator("optgroup").evaluateAll(groups => groups.map(group => group.label)),
+      ["Chat assistants", "Coding tools", "Image, video and voice", "Developer APIs"]);
+    assert.deepEqual(await picker.locator('optgroup[label="Chat assistants"] option').allTextContents(), [
+      "ChatGPT / Codex", "Claude", "Gemini", "Perplexity", "Microsoft Copilot (Shortcut only)", "Grok",
+      "DeepSeek (Shortcut only)", "Mistral Le Chat", "Meta AI (Shortcut only)", "Kimi",
+      "Qwen (Shortcut only)", "Poe", "NotebookLM (Shortcut only)", "You.com (Shortcut only)", "Muse",
+    ]);
+    assert.equal(await picker.locator("option").count(), 52);
+    await picker.selectOption("copilot");
+    const instructions = page.locator("#app-instructions");
+    await instructions.getByText("Halo can't read usage for Microsoft Copilot yet. It will show as a shortcut you can click to open Microsoft Copilot. If you can export usage, use a local usage file.", { exact: true }).waitFor();
+    await instructions.getByText("Use a local usage file", { exact: true }).waitFor();
+    await picker.selectOption("gemini");
+    const warning = page.getByText("Halo extension not detected in this Chrome window.", { exact: true });
+    await warning.waitFor();
+    assert.equal(await page.getByText("Waiting for the first reading from Chrome.").count(), 0);
     assert.equal(await page.locator("#app-instructions select").count(), 0);
     assert.equal(fs.existsSync(prefsFile), false);
     await click("Copy usage page");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "https://gemini.google.com/usage");
-    await page.getByText(/First, install the Halo extension/).waitFor();
-    const warning = page.getByText("Halo extension not detected in this Chrome profile", { exact: true });
-    await warning.waitFor();
+    assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).getAttribute("class"), "primary");
+    assert.equal(await page.getByRole("button", { name: "Open Gemini in Chrome" }).getAttribute("class"), "secondary");
     await click("Show extension install steps");
     assert.equal(await chromeSetup.locator("summary").evaluate(el => document.activeElement === el), true);
     assert.ok(await chromeSetup.locator("summary").evaluate(el => {
@@ -225,9 +258,10 @@ async function testBrowser(modulePath) {
     assert.deepEqual(tracked.preferences.visible, defaults);
     assert.equal(await page.getByRole("button", { name: "Save changes" }).isVisible(), false);
     connect();
+    const setupChecked = page.waitForResponse(response => response.url().endsWith("/api/check-usage"));
     await click("Check connection");
-    await page.getByText(/Halo last heard from the extension/).waitFor();
-    await page.getByText(/Last reading from Chrome/).waitFor();
+    await setupChecked;
+    assert.equal(await page.getByText(/Last reading from Chrome/).count(), 0);
     assert.equal(await warning.isVisible(), true, "A reading from another profile cannot prove local installation");
     await page.evaluate(() => {
       Object.defineProperty(window.chrome, "runtime", {
@@ -237,14 +271,47 @@ async function testBrowser(modulePath) {
             if (id !== "iniinbobdkokjobaopkenhoedkmcbicb" || message.type !== "halo-settings-check") {
               throw new Error("Unexpected extension request");
             }
-            receive({ installed: true });
+            receive({ installed: true, version: window.haloTestExtensionVersion });
           },
         },
       });
     });
-    await click("Check connection");
-    await warning.waitFor({ state: "hidden" });
+    const installed = page.getByText("Halo extension is installed in this Chrome profile", { exact: true });
+    const sectionOutdated = chromeSetup.locator("#extension-outdated");
+    const cardOutdated = instructions.getByText(/Your Halo extension is out of date/);
+    const reloadAddress = instructions.getByRole("button", { name: "Copy address" });
+    const expectOutdated = async version => {
+      await click("Check connection");
+      const message = "Your Halo extension is out of date (" + version + "; this Halo includes " + bundledVersion +
+        "). Open chrome://extensions and click Reload on Halo.";
+      await sectionOutdated.waitFor();
+      await cardOutdated.waitFor();
+      assert.equal(await sectionOutdated.textContent(), message);
+      assert.equal(await cardOutdated.textContent(), message);
+      assert.equal(await installed.isVisible(), false);
+      assert.equal(await warning.isVisible(), false);
+    };
+    const expectCurrent = async version => {
+      await page.evaluate(value => { window.haloTestExtensionVersion = value; }, version);
+      await click("Check connection");
+      await installed.waitFor();
+      await page.getByText(/Last reading from Chrome/).waitFor();
+      assert.equal(await sectionOutdated.isVisible(), false);
+      assert.equal(await cardOutdated.count(), 0);
+      assert.equal(await reloadAddress.isVisible(), false);
+    };
+    assert.equal(native({ action: "connection-check", version: "0.5.1" }), true);
+    await expectOutdated("0.5.1");
+    await reloadAddress.click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "chrome://extensions");
+    await expectCurrent(bundledVersion);
+    assert.equal(native({ action: "connection-check", version: bundledVersion }), true);
+    await page.evaluate(() => { window.haloTestExtensionVersion = "0.6.1"; });
+    await expectOutdated("0.6.1");
+    await expectCurrent("0.6.10");
+    assert.equal(await chromeSetup.getAttribute("open"), null);
     assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), false);
+    assert.equal(await page.getByRole("button", { name: "Open Gemini in Chrome" }).getAttribute("class"), "primary");
     await page.getByLabel("App to connect").selectOption("perplexity");
     await page.getByText(/keep working in Comet or the desktop app/).waitFor();
     await nav("App library");
@@ -262,6 +329,14 @@ async function testBrowser(modulePath) {
 
     await nav("Widget");
     await heading("Your widget").waitFor();
+    const widgetRow = id => page.locator(`#widget-list [data-app="${id}"]`);
+    await widgetRow("gemini").getByText(/Connected · updated/).waitFor();
+    await widgetRow("claude").getByText("Not connected", { exact: true }).waitFor();
+    await widgetRow("claude").getByRole("link", { name: "Connect Claude" }).click();
+    assert.equal(await picker.inputValue(), "claude");
+    await page.getByText("Recommended", { exact: true }).waitFor();
+    await page.getByText(/Use Claude Code in a terminal\?/).waitFor();
+    await nav("Widget");
     const layout = page.getByLabel("Layout", { exact: true });
     for (const mode of ["horizontal", "compact", "vertical"]) {
       await layout.selectOption(mode);
@@ -275,7 +350,7 @@ async function testBrowser(modulePath) {
     await nextUp.focus();
     await page.keyboard.press("Enter");
     assert.deepEqual(await page.locator("#preview-pill .preview-tile").evaluateAll(nodes => nodes.map(node => node.dataset.app)),
-      ["claude", "codex", "gemini", "muse"]);
+      ["codex", "gemini", "claude"]);
     await option("Gemini");
     await page.getByRole("combobox", { name: "Usage source", exact: true }).selectOption("file");
     await page.locator("#view-widget").getByText(/usage\\gemini\.json/).waitFor();
@@ -291,9 +366,15 @@ async function testBrowser(modulePath) {
     if (shot) await page.screenshot({ path: shot });
 
     await nav("App library");
-    assert.equal(await page.getByRole("button", { name: /^Usage setup for / }).count(), 51);
-    await page.getByText("Website shortcut · optional usage file", { exact: true }).first().waitFor();
-    await page.getByText("Tracks usage through CLI or Chrome", { exact: true }).first().waitFor();
+    assert.equal(await page.locator("#app-list").getByRole("button", { name: /^Connect / }).count(), 51);
+    assert.equal(await page.locator("#app-list .app-name").first().textContent(), "ChatGPT / Codex");
+    assert.doesNotMatch(await page.locator("body").innerText(), /Usage setup/i);
+    const libraryRow = name => page.locator("#app-list .app-row").filter({
+      has: page.getByText(name, { exact: true }),
+    });
+    await libraryRow("Microsoft Copilot").getByText("Shortcut only", { exact: true }).waitFor();
+    assert.equal(await libraryRow("Claude").getByText("Shortcut only", { exact: true }).count(), 0);
+    await page.getByText("Tracks usage through a terminal sign-in or Chrome", { exact: true }).first().waitFor();
     const logos = await page.locator("#app-list .brand-art").evaluateAll(async nodes => {
       const sheet = new Image();
       sheet.src = new URL("brands.png", location.href).href;
@@ -316,13 +397,15 @@ async function testBrowser(modulePath) {
     await page.getByText(/Returns to a finished terminal session/).waitFor();
     const actions = page.getByLabel("Click action", { exact: true }).locator("option");
     assert.deepEqual(await actions.allTextContents(), [
-      "Automatic", "Open Codex in browser", "Open ChatGPT in browser", "Open Windows app", "Open Codex CLI", "Do nothing",
+      "Automatic", "Open Codex in browser", "Open ChatGPT in browser", "Open Windows app", "Open Codex in terminal", "Do nothing",
     ]);
-    await click("Usage setup for ChatGPT / Codex");
+    await click("Connect ChatGPT / Codex");
     assert.equal(await page.getByLabel("App to connect").inputValue(), "codex");
     await page.getByText(/same account you use in the desktop app/).waitFor();
+    await page.getByText("Recommended", { exact: true }).waitFor();
+    await page.getByText(/Only if you pay for API usage separately/).waitFor();
     await page.getByRole("button", { name: "Open Codex usage in Chrome" }).waitFor();
-    await click("Open Codex CLI sign-in");
+    await click("Open Codex sign-in");
     await page.getByText(/Finish signing in through the terminal/).waitFor();
     assert.equal((await get("api/state")).preferences.providers.codex.source, "local");
     fs.mkdirSync(codexHome, { recursive: true });
@@ -330,21 +413,28 @@ async function testBrowser(modulePath) {
       tokens: { access_token: "fixture-only-credential" },
     }));
     await click("Check connection");
-    await page.getByText("Saved CLI sign-in found.", { exact: true }).waitFor();
-    await click("Use my Codex CLI sign-in");
-    await page.getByText(/Halo is tracking ChatGPT \/ Codex with your CLI sign-in/).waitFor();
+    await page.getByText("Saved terminal sign-in found.", { exact: true }).waitFor();
+    await click("Use my Codex sign-in");
+    await page.getByText(/Halo is tracking ChatGPT \/ Codex with your terminal sign-in/).waitFor();
     assert.ok(!(await page.locator("body").innerText()).includes("fixture-only-credential"));
+    await nav("Widget");
+    await widgetRow("codex").getByText("Connected", { exact: true }).waitFor();
     await nav("App library");
     const search = page.getByRole("searchbox", { name: "Find an app" });
     await search.fill("Midjourney");
     await option("Midjourney");
     await page.getByText("Opens the website for this app.", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("Click action", { exact: true }).locator("[value=desktop]").count(), 0);
-    await click("Usage setup for Midjourney");
+    await click("Connect Midjourney");
     await page.getByText("Shortcut only", { exact: true }).waitFor();
+    await click("Add shortcut");
+    await page.getByText("Midjourney shortcut added to your widget.", { exact: true }).waitFor();
+    await nav("Widget");
+    await widgetRow("midjourney").getByText("Shortcut", { exact: true }).waitFor();
+    await nav("Connect apps");
     await page.getByText("Use a local usage file", { exact: true }).click();
     await page.getByText(/usage\\midjourney\.json/).waitFor();
-    assert.equal(await page.getByRole("region", { name: "Chrome setup" }).isVisible(), false);
+    assert.equal(await page.getByRole("button", { name: "Show extension install steps" }).isVisible(), false);
     const usageInput = page.getByLabel("Import a JSON reading", { exact: true });
     const sampledAt = Math.floor(Date.now() / 1000) - 3600;
     await usageInput.setInputFiles({
@@ -370,11 +460,11 @@ async function testBrowser(modulePath) {
     await search.fill("QzX nonexistent");
     await page.getByText("No apps match your search.").waitFor();
     await search.fill("deepseek");
-    await click("Usage setup for DeepSeek API");
+    await click("Connect DeepSeek API");
     const key = page.getByLabel("API key", { exact: true });
     await key.waitFor();
     assert.equal(await key.getAttribute("type"), "password");
-    assert.equal(await chromeSetup.isVisible(), false);
+    assert.equal(await chromeSetup.getAttribute("open"), null);
     assert.ok(!(await get("api/state")).preferences.visible.includes("deepseek-api"));
     await click("Connect with API key");
     await page.getByText(/Paste the API key from the provider/).waitFor();
@@ -395,7 +485,7 @@ async function testBrowser(modulePath) {
     await appToConnect.selectOption("codex");
     await click("Set up OpenAI API");
     await page.getByText(/organization Admin API key/).waitFor();
-    assert.equal(await chromeSetup.isVisible(), false);
+    assert.equal(await chromeSetup.getAttribute("open"), null);
     await appToConnect.selectOption("xai-api");
     const teamId = page.getByLabel("Team ID", { exact: true });
     const managementKey = "fixture-only-xai-management-key";
@@ -416,7 +506,7 @@ async function testBrowser(modulePath) {
     await nav("App library");
     await option("DeepSeek API");
     await page.getByRole("combobox", { name: "Usage source", exact: true }).selectOption("api");
-    await page.locator("#app-list").getByText(/Add or replace your provider key in Usage setup/).waitFor();
+    await page.locator("#app-list").getByText(/Add or replace your provider key in Connect apps/).waitFor();
     assert.equal(await toggle("DeepSeek API").isChecked(), true);
     await click("Add custom app");
     await page.getByLabel("App name").fill("Research lab");
@@ -429,6 +519,10 @@ async function testBrowser(modulePath) {
     await page.getByLabel("App name").fill("Lab notes");
     await click("Done");
     await page.locator("#app-list").getByText("Lab notes", { exact: true }).waitFor();
+    await nav("Connect apps");
+    assert.deepEqual(await picker.locator('optgroup[label="Your apps"] option').allTextContents(), ["Lab notes (Shortcut only)"]);
+    await nav("App library");
+    await option("Lab notes");
     await save();
     await click("Remove");
     await click("Discard changes");
@@ -438,6 +532,7 @@ async function testBrowser(modulePath) {
     const otherPage = await context.newPage();
     await otherPage.goto(base.href);
     await otherPage.getByRole("heading", { name: "Your widget", exact: true }).waitFor();
+    assert.equal(await otherPage.locator("#first-run-welcome").getAttribute("hidden"), "");
     await nav("Widget");
     await layout.selectOption("compact");
     await save();
@@ -455,14 +550,22 @@ async function testBrowser(modulePath) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, section);
     }
     await nav("Widget");
-    for (const id of ["Claude", "ChatGPT / Codex", "Gemini", "Muse", "DeepSeek API", "xAI API", "Midjourney", "Lab notes"]) {
+    for (const id of ["Claude", "ChatGPT / Codex", "Gemini", "DeepSeek API", "xAI API", "Midjourney", "Lab notes"]) {
       await toggle(id).click();
       await toggle(id).waitFor({ state: "hidden" });
     }
     await page.getByText(/Your widget is empty/).waitFor();
     await save();
     await page.reload();
+    await heading("Connect your apps").waitFor();
+    assert.equal(await welcome.getAttribute("hidden"), "");
+    await nav("Widget");
     await page.getByText(/Your widget is empty/).waitFor();
+    await stop();
+    await nav("Connect apps");
+    const closed = page.getByRole("alert");
+    await closed.waitFor();
+    assert.equal(await closed.textContent(), "This settings page has closed. Right-click the Halo widget and choose Settings to open it again.");
     assert.deepEqual(exceptions, []);
     console.log("Chrome walkthrough passed for setup, keyboard ordering, layouts, app options, conflicts, narrow screens, and empty widgets.");
   } finally {

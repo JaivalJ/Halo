@@ -1,14 +1,20 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const catalogGroups = ["Chat and research", "Coding", "Build and create", "APIs and models", "Custom"];
+const catalogGroups = [
+  ["Chat assistants", ["codex", "claude", "gemini", "perplexity", "copilot", "grok", "deepseek", "le-chat", "meta-ai", "kimi", "qwen", "poe", "notebooklm", "you", "muse"]],
+  ["Coding tools", ["cursor", "github-copilot", "windsurf", "kimi-code", "zai", "minimax", "antigravity", "kiro", "opencode", "cline", "replit", "ollama", "lovable", "bolt", "v0"]],
+  ["Image, video and voice", ["midjourney", "runway", "elevenlabs"]],
+  ["Developer APIs", []],
+  ["Your apps", []],
+];
 const sourceLabels = {
-  automatic: "Automatic", local: "Local CLI account", browser: "Chrome extension",
+  automatic: "Automatic", local: "Command-line (terminal) account", browser: "Chrome extension",
   api: "API key", file: "Local usage file", shortcut: "Shortcut only",
 };
 const clickLabels = {
   automatic: "Automatic", browser: "Open in browser", desktop: "Open Windows app", chat: "Open ChatGPT in browser",
-  cli: "Open CLI", none: "Do nothing",
+  cli: "Open in terminal", none: "Do nothing",
 };
 const defaultColor = "#9CB4E8";
 let prefs;
@@ -20,6 +26,7 @@ let view;
 let setup;
 let setupApp = "";
 let extensionState = "checking";
+let extensionProfile;
 let probingExtension = false;
 let expanded;
 let editing;
@@ -43,6 +50,18 @@ function status(text, error = false) {
   $("save-status").dataset.error = String(error);
 }
 
+async function copyAddress(input) {
+  try {
+    await navigator.clipboard.writeText(input.value);
+    status("Copied to clipboard");
+  } catch {
+    input.closest("details").open = true;
+    input.focus();
+    input.select();
+    status("Press Ctrl+C to copy");
+  }
+}
+
 function changed() {
   dirty = true;
   $("save").disabled = saving;
@@ -59,6 +78,16 @@ function choicesForCustom() {
   return Object.entries(prefs.custom).map(([id, provider]) => ({
     id, name: provider.name, group: "Custom", color: defaultColor, sources: ["file", "shortcut"],
   }));
+}
+
+function groupedApps(entries) {
+  const byId = new Map(entries.map(app => [app.id, app]));
+  return catalogGroups.map(([label, order]) => {
+    const apps = order.map(id => byId.get(id)).filter(Boolean);
+    if (label === "Developer APIs") apps.push(...entries.filter(app => app.group === "APIs and models"));
+    if (label === "Your apps") apps.push(...entries.filter(app => app.group === "Custom"));
+    return [label, apps];
+  });
 }
 
 function logo(app) {
@@ -81,6 +110,31 @@ function selectedSource(app) {
   const source = prefs.providers[app.id]?.source;
   if (app.sources.includes(source)) return source;
   return app.sources.includes("automatic") ? "automatic" : "shortcut";
+}
+
+function updateWidgetConnection(app, row) {
+  const source = selectedSource(app);
+  const automatic = source === "automatic";
+  const sampled = (automatic || source === "browser") && setup.readings[app.id]?.sampled_at;
+  const signedIn = (automatic || source === "local") && setup.cli[app.id]?.signed_in;
+  const hasKey = (automatic || source === "api") && setup.api[app.id];
+  const connected = Boolean(sampled || signedIn || hasKey);
+  const status = row.querySelector(".app-source");
+  const text = sampled ? "Connected · updated " + readingAge(sampled)
+    : connected ? "Connected" : source === "shortcut" ? "Shortcut" : "Not connected";
+  if (status.textContent !== text) status.textContent = text;
+  status.dataset.recent = String(connected);
+  status.title = lastReading(sampled);
+  row.querySelector(".widget-connect").hidden = connected;
+}
+
+function readingAge(seconds) {
+  const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return minutes + " min ago";
+  if (minutes < 1440) return Math.floor(minutes / 60) + " hr ago";
+  const days = Math.floor(minutes / 1440);
+  return days + (days === 1 ? " day ago" : " days ago");
 }
 
 function updatePreview() {
@@ -127,7 +181,7 @@ function providerOptions(app, dot) {
   const labels = { ...clickLabels };
   if (app.id === "codex") {
     labels.browser = "Open Codex in browser";
-    labels.cli = "Open Codex CLI";
+    labels.cli = "Open Codex in terminal";
   }
   if (app.id === "perplexity") {
     labels["perplexity-app"] = "Open Perplexity desktop app";
@@ -167,13 +221,13 @@ function providerOptions(app, dot) {
     if (source === "file") {
       sourceNote.textContent = "Reading file: %APPDATA%\\Halo\\usage\\" + app.id + ".json";
     } else if ((source === "api" || source === "automatic") && app.api_key) {
-      sourceNote.textContent = "Add or replace your provider key in Usage setup.";
+      sourceNote.textContent = "Add or replace your provider key in Connect apps.";
     } else if (source === "browser" || (source === "automatic" && app.sources.includes("browser"))) {
-      sourceNote.textContent = "Halo’s extension reads usage from your signed-in Chrome tab. See Usage setup for instructions.";
+      sourceNote.textContent = "Halo’s extension reads usage from your signed-in Chrome tab. See Connect apps for instructions.";
       if (source === "automatic" && app.id === "claude") sourceNote.textContent += " Halo can fall back to the local Claude Code account.";
-      if (source === "automatic" && app.id === "codex") sourceNote.textContent = "Uses your Codex CLI sign-in first, followed by a reading from signed-in Chrome when available.";
+      if (source === "automatic" && app.id === "codex") sourceNote.textContent = "Uses your Codex sign-in from the terminal first, followed by a reading from signed-in Chrome when available.";
     } else if (source === "local") {
-      sourceNote.textContent = "Sign in through the app’s CLI on this PC.";
+      sourceNote.textContent = "Sign in through the app’s command-line tool in a terminal on this PC.";
     } else if (source === "shortcut") {
       sourceNote.textContent = "Shows the app icon without usage limits.";
     } else {
@@ -188,7 +242,7 @@ function providerOptions(app, dot) {
   const usageField = field("Usage source", app.sources, sourceLabels, source, value => {
     settingsFor(app.id).source = value;
     describeSource(value);
-    if (view === "widget") dot.closest(".app-row").querySelector(".app-source").textContent = sourceLabels[value];
+    if (view === "widget") updateWidgetConnection(app, dot.closest(".app-row"));
   });
   const clickField = field("Click action", actions, labels, click, value => {
     settingsFor(app.id).click = value;
@@ -297,14 +351,24 @@ function providerRow(app, index) {
   options.setAttribute("aria-expanded", String(expanded === app.id));
   if (expanded === app.id) options.setAttribute("aria-controls", "options-" + app.id);
   const label = make("div", "app-label");
-  const source = selectedSource(app);
-  label.append(make("span", "app-name", app.name), make("span", "app-source",
-    view === "library" ? availability(app) : sourceLabels[source]));
+  label.append(make("span", "app-name", app.name), make("span", "app-source reading-note",
+    view === "library" ? availability(app) : ""));
+  if (view === "widget") {
+    const link = make("a", "provider-link widget-connect", "Connect");
+    link.href = "#view-setup";
+    link.setAttribute("aria-label", "Connect " + app.name);
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      openConnection(app.id);
+    });
+    label.append(link);
+    row.dataset.app = app.id;
+  }
   row.append(logo(app), label, dot);
   if (view === "library") {
-    const setup = button("app-open setup-open", "Usage setup", () => openConnection(app.id));
-    setup.setAttribute("aria-label", "Usage setup for " + app.name);
-    row.append(setup);
+    const connect = button("app-open setup-open", "Connect", () => openConnection(app.id));
+    connect.setAttribute("aria-label", "Connect " + app.name);
+    row.append(connect);
   }
   row.append(options);
   if (Number.isInteger(index)) {
@@ -322,16 +386,21 @@ function providerRow(app, index) {
     row.append(order);
   }
   row.append(toggle);
+  if (view === "widget") updateWidgetConnection(app, row);
   item.append(row);
   if (expanded === app.id) item.append(providerOptions(app, dot));
   return item;
 }
 
+function isShortcutOnly(app) {
+  return !app.sources.some(source => ["browser", "local", "api"].includes(source));
+}
+
 function availability(app) {
-  if (app.sources.includes("local")) return "Tracks usage through CLI or Chrome";
+  if (app.sources.includes("local")) return "Tracks usage through a terminal sign-in or Chrome";
   if (app.sources.includes("browser")) return "Tracks usage with the Chrome extension";
   if (app.sources.includes("api")) return "Reads usage with an API key";
-  return "Website shortcut · optional usage file";
+  return "Shortcut only";
 }
 
 function renderApps() {
@@ -356,8 +425,7 @@ function renderApps() {
   );
   const list = $("app-list");
   list.replaceChildren();
-  for (const group of catalogGroups) {
-    const apps = entries.filter(app => app.group === group);
+  for (const [group, apps] of groupedApps(entries)) {
     if (!apps.length) continue;
     const rows = make("div", "group");
     rows.append(...apps.map(app => providerRow(app)));
@@ -395,28 +463,37 @@ function connectionButton(label, app, method, secondary = false) {
   return button(secondary ? "secondary" : "primary", label, () => connectApp(app, method));
 }
 
-function lastBrowserSignal() {
-  return Math.max(setup.checked_at ?? 0, ...Object.values(setup.readings).map(reading => reading.sampled_at ?? 0));
+function extensionVersion(value) {
+  return typeof value === "string" && /^\d+(?:\.\d+)*$/.test(value) ? value : null;
+}
+
+function isOlderVersion(current, bundled) {
+  const installed = current.split(".").map(BigInt);
+  const expected = bundled.split(".").map(BigInt);
+  for (let i = 0; i < Math.max(installed.length, expected.length); i++) {
+    const a = installed[i] ?? 0n;
+    const b = expected[i] ?? 0n;
+    if (a !== b) return a < b;
+  }
+  return false;
 }
 
 async function checkCurrentChromeProfile() {
-  if (view !== "setup" || !setup.readings[setupApp] || probingExtension) return;
+  if (view !== "setup" || probingExtension) return;
   probingExtension = true;
   const runtime = globalThis.chrome?.runtime;
-  const isChrome = /Chrome\//.test(navigator.userAgent) && !/(Edg|OPR)\//.test(navigator.userAgent);
-  const installed = typeof runtime?.sendMessage === "function" && await new Promise(resolve => {
-    const timer = setTimeout(() => resolve(false), 2000);
+  extensionProfile = typeof runtime?.sendMessage === "function" ? await new Promise(resolve => {
+    const timer = setTimeout(() => resolve(null), 2000);
     try {
       runtime.sendMessage(setup.extension_id, { type: "halo-settings-check" }, reply => {
         clearTimeout(timer);
-        resolve(!runtime.lastError && reply?.installed === true);
+        resolve(!runtime.lastError && reply?.installed === true ? reply : null);
       });
     } catch {
       clearTimeout(timer);
-      resolve(false);
+      resolve(null);
     }
-  });
-  extensionState = installed ? "installed" : isChrome ? "missing" : "other-browser";
+  }) : null;
   probingExtension = false;
   if (view === "setup") renderSetup();
 }
@@ -425,50 +502,57 @@ function renderInstructions() {
   const select = $("setup-app");
   select.replaceChildren(new Option("Choose an app…", ""));
   const entries = [...catalog, ...choicesForCustom()];
-  for (const group of catalogGroups) {
-    const options = entries.filter(app => app.group === group);
+  for (const [group, options] of groupedApps(entries)) {
     if (!options.length) continue;
     const section = document.createElement("optgroup");
     section.label = group;
-    for (const app of options) section.append(new Option(app.name, app.id));
+    for (const app of options) {
+      section.append(new Option(app.name + (isShortcutOnly(app) ? " (Shortcut only)" : ""), app.id));
+    }
     select.append(section);
   }
   const app = entries.find(item => item.id === setupApp);
   select.value = app?.id ?? "";
   const box = $("app-instructions");
   box.replaceChildren();
-  const extension = $("setup-chrome");
-  extension.hidden = true;
   if (!app) {
-    box.append(make("p", "hint", "Start with the AI you use. Halo will show the sign-in step for that app."));
+    box.append(make("p", "hint", "Start with the AI you use. Halo will show how to add that app."));
     return;
   }
-  if (!prefs.visible.includes(app.id)) box.append(make("p", "hint", "Starting tracking adds " + app.name + " to your widget."));
+  const shortcut = isShortcutOnly(app);
+  if (!shortcut && !prefs.visible.includes(app.id)) {
+    box.append(make("p", "hint", "Starting tracking adds " + app.name + " to your widget."));
+  }
 
   const reading = setup.readings[app.id];
+  const cli = setup.cli[app.id];
+  const cliName = app.id === "claude" ? "Claude Code" : "Codex";
+  if (reading && cli) {
+    const chatName = app.id === "claude" ? "Claude" : "ChatGPT";
+    box.append(make("p", "hint", "Use " + chatName + " in the browser or desktop app? Use Chrome. Use " + cliName +
+      " in a terminal? Sign in with " + cliName + ". You can use this method without the extension."));
+  }
   if (reading) {
     const site = app.id === "codex" ? "Codex usage" : app.name;
     const description = app.id === "perplexity"
       ? "Use your Perplexity account in Chrome to read the limits available on its website. You can keep working in Comet or the desktop app."
       : "Sign in to " + app.name + " in Chrome. The Halo extension reads usage from that page and sends it to your widget.";
     const card = connectionCard("Use Chrome", description);
-    const heading = make("div", "chrome-method-heading");
-    const title = card.firstElementChild;
-    title.replaceWith(heading);
-    const extensionWarning = make("span", "chrome-profile-warning");
-    extensionWarning.id = "chrome-profile-warning";
-    extensionWarning.setAttribute("role", "status");
-    heading.append(title, extensionWarning);
-    const prerequisite = make("div", "chrome-prerequisite");
-    prerequisite.id = "chrome-prerequisite";
-    prerequisite.append(make("p", "hint", "First, install the Halo extension in the Chrome profile you use to sign in."),
-      button("secondary", "Show extension install steps", () => {
-        extension.open = true;
-        extension.querySelector("summary").focus({ preventScroll: true });
-        extension.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-      }));
+    if (cli) card.firstElementChild.append(make("span", "method-recommended", "Recommended"));
+    const install = button("primary", "Show extension install steps", () => {
+      const extension = $("setup-chrome");
+      extension.open = true;
+      extension.querySelector("summary").focus({ preventScroll: true });
+      extension.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    });
+    install.id = "show-extension-steps";
+    const reload = button("primary", "Copy address", () => copyAddress($("chrome-address")));
+    reload.id = "copy-extension-address";
+    const open = connectionButton("Open " + site + " in Chrome", app, "browser", true);
+    open.id = "open-usage-chrome";
     const state = make("p", "reading-note");
     state.id = "browser-reading";
+    state.setAttribute("role", "status");
     const actions = make("div", "setup-actions");
     const address = make("input", "usage-address");
     address.readOnly = true;
@@ -478,24 +562,20 @@ function renderInstructions() {
     const copy = button("secondary", "Copy usage page", async () => {
       try {
         await navigator.clipboard.writeText(address.value);
-        $("setup-result").textContent = "Usage page copied. Paste it in the Chrome profile with Halo’s extension.";
+        $("setup-result").textContent = "Usage page copied. Paste it in the Chrome window where you installed Halo’s extension.";
       } catch {
         address.hidden = false;
         address.focus();
         address.select();
       }
     });
-    actions.append(connectionButton("Open " + site + " in Chrome", app, "browser"), copy);
-    card.append(prerequisite, state, actions, address);
+    actions.append(install, reload, open, copy);
+    card.append(state, actions, address);
     box.append(card);
-    extension.hidden = false;
-    extension.open = extensionState !== "installed";
   }
 
-  const cli = setup.cli[app.id];
   if (cli) {
-    const cliName = app.id === "claude" ? "Claude Code" : "Codex CLI";
-    const card = connectionCard("Use " + cliName, "Sign in with the same account you use in the desktop app. Halo reads the account’s usage through the CLI sign-in.");
+    const card = connectionCard("Use " + cliName + " in a terminal", "Sign in with the same account you use in the desktop app. Halo reads usage through your command-line (terminal) sign-in.");
     const state = make("p", "reading-note");
     state.id = "cli-reading";
     const actions = make("div", "setup-actions");
@@ -555,14 +635,16 @@ function renderInstructions() {
   if (app.related_api) {
     const service = catalog.find(item => item.id === app.related_api);
     if (service) {
-      const card = connectionCard("Developer API usage", "The developer account has its own billing and usage. You can display it alongside " + app.name + ".");
+      const card = connectionCard("Developer API usage", "Only if you pay for API usage separately. You can display it alongside " + app.name + ".");
       card.append(button("secondary", "Set up " + service.name, () => openConnection(service.id)));
       box.append(card);
     }
   }
 
-  if (!reading && !cli && !app.api_key) {
-    const card = connectionCard("Shortcut only", "Halo can open " + app.name + " from the widget. Automatic usage tracking is unavailable for this app.");
+  if (shortcut) {
+    const card = connectionCard("Shortcut only", "Halo can't read usage for " + app.name +
+      " yet. It will show as a shortcut you can click to open " + app.name +
+      ". If you can export usage, use a local usage file.");
     card.append(connectionButton("Add shortcut", app, "shortcut"));
     box.append(card);
   }
@@ -608,30 +690,30 @@ function renderInstructions() {
 function renderSetupView() {
   renderInstructions();
   renderSetup();
-  if (setupApp) void checkConnection();
+  void checkConnection();
 }
 
 function renderSetup() {
-  const connection = lastReading(setup.checked_at);
-  const browserSample = lastReading(lastBrowserSignal());
-  $("connection-status").textContent = connection
-    ? "Halo last heard from the extension on this PC at " + connection + "."
-    : browserSample ? "Halo last received browser usage on " + browserSample + "."
-      : "Halo is waiting for the first signal from the Chrome extension.";
-  const prerequisite = $("chrome-prerequisite");
-  const warning = $("chrome-profile-warning");
-  if (warning) {
-    const warnings = {
-      checking: "Checking this browser profile…",
-      missing: "Halo extension not detected in this Chrome profile",
-      "other-browser": "Open these settings in Chrome to check the extension",
-    };
-    warning.textContent = warnings[extensionState] ?? "";
-    warning.hidden = extensionState === "installed";
-    const showInstructions = extensionState === "missing" || extensionState === "other-browser";
-    prerequisite.hidden = !showInstructions;
-    if (showInstructions) $("setup-chrome").open = true;
+  const version = extensionVersion(extensionProfile?.version) ?? extensionVersion(setup.chrome_version);
+  const bundled = extensionVersion(setup.bundled_extension_version);
+  const outdated = extensionProfile !== undefined && version !== null && bundled !== null && isOlderVersion(version, bundled);
+  const isChrome = /Chrome\//.test(navigator.userAgent) && !/(Edg|OPR)\//.test(navigator.userAgent);
+  let next = "checking";
+  if (outdated) next = "outdated";
+  else if (extensionProfile) next = "installed";
+  else if (extensionProfile === null) next = isChrome ? "missing" : "other-browser";
+  if (extensionState !== next) {
+    extensionState = next;
+    $("setup-chrome").open = next !== "installed";
   }
+
+  const installed = extensionState === "installed";
+  const warning = outdated ? "Your Halo extension is out of date (" + version + "; this Halo includes " + bundled +
+    "). Open chrome://extensions and click Reload on Halo." : "";
+  const outdatedNote = $("extension-outdated");
+  outdatedNote.hidden = !outdated;
+  if (outdatedNote.textContent !== warning) outdatedNote.textContent = warning;
+  $("extension-installed").hidden = !installed;
   $("extension-folder").value = setup.extension_folder ?? "";
   $("copy-folder").disabled = !setup.extension_present;
   $("extension-missing").hidden = setup.extension_present;
@@ -639,15 +721,26 @@ function renderSetup() {
   if (browser) {
     const sampled = setup.readings[setupApp]?.sampled_at;
     const time = lastReading(sampled);
-    browser.textContent = time ? "Last reading from Chrome " + time : "Waiting for the first reading from Chrome.";
-    browser.dataset.recent = String(Boolean(time && Date.now() / 1000 - sampled < 86400));
+    const messages = {
+      checking: "Checking for the Halo extension…",
+      missing: "Halo extension not detected in this Chrome window.",
+      "other-browser": "Open these settings in Chrome to check for the extension.",
+      outdated: warning,
+      installed: time ? "Last reading from Chrome " + time : "Waiting for the first reading from Chrome.",
+    };
+    if (browser.textContent !== messages[extensionState]) browser.textContent = messages[extensionState];
+    browser.dataset.recent = String(Boolean(installed && time && Date.now() / 1000 - sampled < 86400));
+    browser.classList.toggle("extension-warning", outdated);
+    $("show-extension-steps").hidden = installed || outdated;
+    $("copy-extension-address").hidden = !outdated;
+    $("open-usage-chrome").className = installed ? "primary" : "secondary";
   }
   const cli = $("cli-reading");
   if (cli) {
     const ready = setup.cli[setupApp]?.signed_in;
-    cli.textContent = ready ? "Saved CLI sign-in found." : "Halo is waiting for a local CLI sign-in.";
+    cli.textContent = ready ? "Saved terminal sign-in found." : "Halo is waiting for you to sign in through the terminal.";
     cli.dataset.recent = String(Boolean(ready));
-    const name = setupApp === "claude" ? "Claude Code" : "Codex CLI";
+    const name = setupApp === "claude" ? "Claude Code" : "Codex";
     $("cli-connect").textContent = ready ? "Use my " + name + " sign-in" : "Open " + name + " sign-in";
   }
   const api = $("api-reading");
@@ -658,22 +751,29 @@ function renderSetup() {
   }
 }
 
-let checkingConnection = false;
+let pendingConnection;
 async function checkConnection(refresh = false) {
   void checkCurrentChromeProfile();
-  if (checkingConnection) return;
-  checkingConnection = true;
+  if (pendingConnection && !refresh) return;
+  const pending = refresh ? request("api/check-usage", { id: setupApp }) : request("api/setup");
+  pendingConnection = pending;
   try {
-    setup = refresh ? await request("api/check-usage", { id: setupApp }) : await request("api/setup");
-    renderSetup();
+    const data = await pending;
+    if (pending !== pendingConnection) return;
+    setup = data;
+    if (view === "setup") renderSetup();
+    if (view === "widget") {
+      for (const app of [...catalog, ...choicesForCustom()]) {
+        const row = $("widget-list").querySelector('[data-app="' + CSS.escape(app.id) + '"]');
+        if (row) updateWidgetConnection(app, row);
+      }
+    }
   } catch {
-    $("setup-result").textContent = "Halo Settings disconnected. Right-click the Halo widget and choose Settings to reconnect.";
+    // The request already reports a closed settings page.
   } finally {
-    checkingConnection = false;
+    if (pending === pendingConnection) pendingConnection = undefined;
   }
 }
-
-window.addEventListener("focus", () => { void checkCurrentChromeProfile(); });
 
 async function connectApp(app, method, key, accountId, reading) {
   if (saving) return false;
@@ -695,12 +795,12 @@ async function connectApp(app, method, key, accountId, reading) {
     if (method === "browser") {
       result.textContent = data.opened
         ? "Sign in to " + app.name + " in the Chrome tab. Come back here to check for a reading."
-        : "Chrome couldn’t open. Copy the usage page and paste it in the Chrome profile with Halo’s extension.";
+        : "Chrome couldn’t open. Copy the usage page and paste it in the Chrome window where you installed Halo’s extension.";
     } else if (method === "local") {
       result.textContent = data.opened
         ? "Finish signing in through the terminal, then click Check connection."
         : data.opened === false ? "Open the terminal and run " + setup.cli[app.id].command + " to sign in."
-          : "Halo is tracking " + app.name + " with your CLI sign-in.";
+          : "Halo is tracking " + app.name + " with your terminal sign-in.";
     } else if (method === "api") {
       result.textContent = "Halo is using your API key to check " + app.name + " usage.";
     } else if (method === "file") {
@@ -712,7 +812,7 @@ async function connectApp(app, method, key, accountId, reading) {
     void checkConnection();
     return true;
   } catch (error) {
-    result.textContent = error.message;
+    if (!(error instanceof SettingsClosed)) result.textContent = error.message;
     return false;
   } finally {
     saving = false;
@@ -738,6 +838,7 @@ function switchView(next, focus = true) {
     renderSetupView();
   } else {
     renderApps();
+    if (view === "widget") void checkConnection();
   }
   if (focus) {
     window.scrollTo(0, 0);
@@ -787,13 +888,22 @@ function saveCustom(event) {
   document.getElementById("button-" + id)?.focus();
 }
 
+class SettingsClosed extends Error {}
+
 async function request(route, body) {
-  const response = await fetch(route, body === undefined ? {} : {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await response.json();
+  let response, data;
+  try {
+    response = await fetch(route, body === undefined ? {} : {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    data = route === "api/ping" && response.status === 204 ? null : await response.json();
+  } catch (cause) {
+    $("load-error").hidden = false;
+    throw new SettingsClosed("Settings page closed", { cause });
+  }
+  $("load-error").hidden = true;
   if (!response.ok) throw new Error(data.error ?? "Halo could not save the change.");
   return data;
 }
@@ -821,7 +931,7 @@ async function save() {
       renderApps();
     }
   } catch (error) {
-    status(error instanceof TypeError ? "Open Settings again from Halo to reconnect." : error.message, true);
+    status(error instanceof SettingsClosed ? "Unsaved changes" : error.message, true);
   } finally {
     saving = false;
     $("save").disabled = !dirty;
@@ -840,7 +950,7 @@ async function saveStartup() {
     if (!dirty) status("Startup setting saved");
   } catch (error) {
     input.checked = !enabled;
-    status(error.message, true);
+    if (!(error instanceof SettingsClosed)) status(error.message, true);
   } finally {
     input.disabled = false;
   }
@@ -856,17 +966,16 @@ async function load(reload = false) {
     dirty = false;
     $("save").disabled = true;
     $("discard").hidden = true;
-    $("load-error").hidden = true;
+    $("first-run-welcome").hidden = !data.first_run;
     status(reload ? "Saved settings restored" : "");
     $("startup").checked = data.startup;
     for (const key of ["layout", "detail", "summary"]) $(key).value = prefs[key];
     $("topmost").checked = prefs.topmost;
     $("workspace").hidden = false;
     updatePreview();
-    switchView(view ?? (data.first_run ? "setup" : "widget"), reload);
-  } catch {
-    $("load-error").textContent = "Open Settings again from Halo to reconnect.";
-    $("load-error").hidden = false;
+    switchView(view ?? (data.first_run || !prefs.visible.length ? "setup" : "widget"), reload);
+  } catch (error) {
+    if (!(error instanceof SettingsClosed)) status(error.message, true);
   }
 }
 
@@ -877,17 +986,7 @@ for (const control of document.querySelectorAll("[data-view]")) {
   control.addEventListener("click", () => switchView(control.dataset.view));
 }
 for (const control of document.querySelectorAll("[data-copy]")) {
-  control.addEventListener("click", async () => {
-    const input = $(control.dataset.copy);
-    try {
-      await navigator.clipboard.writeText(input.value);
-      status("Copied to clipboard");
-    } catch {
-      input.focus();
-      input.select();
-      status("Press Ctrl+C to copy");
-    }
-  });
+  control.addEventListener("click", () => copyAddress($(control.dataset.copy)));
 }
 for (const key of ["layout", "detail", "summary"]) {
   $(key).addEventListener("change", event => {
@@ -920,15 +1019,13 @@ window.addEventListener("beforeunload", event => {
     event.returnValue = true;
   }
 });
-setInterval(() => {
-  if (document.visibilityState !== "visible") return;
-  if (view === "setup" && setupApp) void checkConnection();
-  else fetch("api/ping").catch(() => {});
-}, 25_000);
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    if (view === "setup" && setupApp) void checkConnection();
-    else fetch("api/ping").catch(() => status("Open Settings again from Halo to reconnect.", true));
-  }
-});
+function refreshPage() {
+  if (!prefs || document.visibilityState !== "visible" || !document.hasFocus()) return;
+  if (view === "library") void request("api/ping").catch(() => {});
+  else void checkConnection();
+}
+
+setInterval(refreshPage, 30_000);
+window.addEventListener("focus", refreshPage);
+document.addEventListener("visibilitychange", refreshPage);
 void load();

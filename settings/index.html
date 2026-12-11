@@ -15,9 +15,9 @@
       <div class="brand"><img src="halo.png" width="28" height="28" alt=""><span>Halo</span><span class="brand-divider"></span><span class="brand-section">Settings</span></div>
       <div id="save-controls" class="save-area"><span id="save-status" role="status"></span><button id="discard" class="secondary" type="button" hidden>Discard changes</button><button id="save" class="primary" type="button" disabled>Save changes</button></div>
     </div>
+    <p id="load-error" role="alert" hidden>This settings page has closed. Right-click the Halo widget and choose Settings to open it again.</p>
   </header>
   <main>
-    <p id="load-error" role="alert" hidden></p>
     <div id="workspace" hidden>
       <nav class="navigation" aria-label="Settings sections">
         <button type="button" data-view="widget">Widget</button>
@@ -80,7 +80,7 @@
       <section id="view-library" class="library" hidden>
         <div class="intro">
           <h1 tabindex="-1">App library</h1>
-          <p>Switch on an app to show it on your widget. Use Usage setup to see which readings Halo can display and how to get them.</p>
+          <p>Switch on an app to show it on your widget. In Connect apps, you can see which readings Halo can display and how to get them.</p>
         </div>
         <div class="browse">
           <label class="search-label"><span class="sr-only">Find an app</span><input id="search" type="search" placeholder="Find an app" autocomplete="off"></label>
@@ -91,32 +91,46 @@
       <section id="view-setup" class="setup" hidden>
         <div class="intro">
           <h1 tabindex="-1">Connect your apps</h1>
-          <p>Choose an app to see how Halo can connect to it.</p>
+          <div id="first-run-welcome" hidden>
+            <p>Halo is a small widget that shows how much of your AI plans’ usage limits you have left, and when they reset.</p>
+            <ol>
+              <li>Add the Halo extension to Chrome, once.</li>
+              <li>Pick each AI you use below and follow its sign-in step.</li>
+              <li>Right-click the widget any time for Settings. Ctrl+Alt+U shows or hides it.</li>
+            </ol>
+            <p>ChatGPT, Claude and Gemini are already on your widget. Connect them below or change them in Widget.</p>
+          </div>
         </div>
+        <details id="setup-chrome" class="chrome-setup" open>
+          <summary>Step 1. One-time Chrome extension setup
+            <span id="extension-installed" class="reading-note" data-recent="true" hidden>Halo extension is installed in this Chrome profile</span>
+            <span id="extension-outdated" class="reading-note extension-warning" role="status" hidden></span>
+          </summary>
+          <p class="hint">Add the extension in the Chrome window where you’re signed in to your AIs (your Chrome profile).</p>
+          <ol class="setup-steps">
+            <li>
+              <h2>Open Chrome’s Extensions page</h2>
+              <p>Paste this address into Chrome’s address bar. Switch on <strong>Developer mode</strong> in the top-right corner of the page.</p>
+              <div class="copy-row"><input id="chrome-address" aria-label="Chrome Extensions address" readonly value="chrome://extensions"><button class="secondary" type="button" data-copy="chrome-address">Copy address</button></div>
+            </li>
+            <li>
+              <h2>Load the Halo extension</h2>
+              <p>Click <strong>Load unpacked</strong> in the top-left corner. Pick the <code>extension</code> folder that came in the Halo download, next to Halo.exe. If Halo is already listed, click its Reload button.</p>
+              <div class="copy-row"><input id="extension-folder" aria-label="Halo extension folder" readonly><button id="copy-folder" class="secondary" type="button" data-copy="extension-folder">Copy folder path</button></div>
+              <p id="extension-missing" class="notice" hidden>Halo couldn’t find the extension folder next to Halo.exe. Extract the entire download to one folder and open Halo.exe from there.</p>
+            </li>
+            <li>
+              <h2>Come back to this page</h2>
+              <p>Halo checks for the extension automatically when you return. You can also refresh this page.</p>
+            </li>
+          </ol>
+        </details>
         <section class="app-connection" aria-labelledby="app-connection-title">
           <h2 id="app-connection-title">Choose an app</h2>
           <label class="field"><span class="sr-only">App to connect</span><select id="setup-app"></select></label>
           <div id="app-instructions"></div>
           <p id="setup-result" class="hint" role="status"></p>
         </section>
-        <details id="setup-chrome" class="chrome-setup" hidden>
-        <summary>One-time Chrome extension setup</summary>
-        <p class="hint">Load the Halo extension once in each Chrome profile you use for tracking. It sends readings from supported sites when you’re signed in.</p>
-        <p id="connection-status" class="hint"></p>
-        <ol class="setup-steps">
-          <li>
-            <h2>Open Chrome’s Extensions page</h2>
-            <p>Paste this address into the Chrome address bar, then turn on Developer mode.</p>
-            <div class="copy-row"><input id="chrome-address" aria-label="Chrome Extensions address" readonly value="chrome://extensions"><button class="secondary" type="button" data-copy="chrome-address">Copy address</button></div>
-          </li>
-          <li>
-            <h2>Load the Halo extension</h2>
-            <p>Choose Load unpacked and select the <code>extension</code> folder next to Halo.exe. If Halo is already listed, use its Reload button. Then return here and refresh this page.</p>
-            <div class="copy-row"><input id="extension-folder" aria-label="Halo extension folder" readonly><button id="copy-folder" class="secondary" type="button" data-copy="extension-folder">Copy folder path</button></div>
-            <p id="extension-missing" class="notice" hidden>Halo couldn’t find the extension folder next to Halo.exe. Extract the entire download to one folder and open Halo.exe from there.</p>
-          </li>
-        </ol>
-        </details>
         <button type="button" class="secondary" data-view="library">Go to App library</button>
       </section>
     </div>

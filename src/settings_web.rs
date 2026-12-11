@@ -225,7 +225,10 @@ fn setup_state() -> Value {
     let connection = std::fs::read(crate::native_host::connection_path()).ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
     let extension_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|dir| dir.join("extension")));
-    let extension_present = extension_dir.as_ref().is_some_and(|dir| dir.join("manifest.json").is_file());
+    let manifest_path = extension_dir.as_ref().map(|dir| dir.join("manifest.json"));
+    let extension_present = manifest_path.as_ref().is_some_and(|path| path.is_file());
+    let manifest = manifest_path.and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
     let readings: serde_json::Map<_, _> = BROWSER_PAGES.iter().map(|&(id, url)| {
         use providers::Provider;
         let sample = match id {
@@ -247,6 +250,7 @@ fn setup_state() -> Value {
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
         "extension_id": crate::native_host::EXTENSION_ID,
+        "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "api": api,
     })

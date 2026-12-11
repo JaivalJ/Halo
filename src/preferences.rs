@@ -60,7 +60,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            visible: ["claude", "codex", "muse", "gemini"].map(str::to_string).to_vec(),
+            visible: ["codex", "claude", "gemini"].map(str::to_string).to_vec(),
             layout: Layout::Vertical,
             detail: Detail::All,
             summary: Summary::Weekly,
@@ -116,6 +116,9 @@ impl Preferences {
                     result.visible.push(id.to_string());
                 }
             }
+        } else if value.is_object() {
+            // Older preference files could omit the app list.
+            result.visible = ["claude", "codex", "muse", "gemini"].map(str::to_string).to_vec();
         }
         if let Some(entries) = value["providers"].as_object() {
             for (id, entry) in entries {
@@ -208,9 +211,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_existing_defaults_and_accepts_explicit_empty_selection() {
+    fn defaults_to_chat_assistants_and_preserves_existing_selections() {
         let defaults = Preferences::parse(Value::Null, Value::Null);
-        assert_eq!(defaults.visible, ["claude", "codex", "muse", "gemini"]);
+        assert_eq!(defaults.visible, ["codex", "claude", "gemini"]);
+        let legacy = Preferences::parse(json!({"layout": "horizontal"}), Value::Null);
+        assert_eq!(legacy.visible, ["claude", "codex", "muse", "gemini"]);
         let empty = Preferences::parse(json!({"visible": []}), Value::Null);
         assert!(empty.visible.is_empty());
         assert!(!allows_browser("gemini", &empty));
