@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: JaivalJ.Halo
+PackageVersion: 0.8.0
+PackageLocale: en-US
+Publisher: JaivalJ
+PackageName: Halo
+PackageUrl: https://github.com/JaivalJ/Halo
+PublisherUrl: https://github.com/JaivalJ
+PublisherSupportUrl: https://github.com/JaivalJ/Halo/issues
+License: MIT
+LicenseUrl: https://github.com/JaivalJ/Halo/blob/main/LICENSE
+ShortDescription: A Windows widget that shows remaining AI usage and reset times.
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

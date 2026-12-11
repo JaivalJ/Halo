@@ -17,7 +17,7 @@ const halo = path.join(appdata, "Halo");
 const prefsFile = path.join(halo, "preferences.json");
 const codexHome = path.join(appdata, "codex");
 const env = {
-  ...process.env, APPDATA: appdata, CODEX_HOME: codexHome,
+  ...process.env, APPDATA: appdata, HALO_NO_INSTALL_PROMPT: "1", CODEX_HOME: codexHome,
   CLAUDE_CONFIG_DIR: path.join(appdata, "claude"), DEEPSEEK_API_KEY: "",
 };
 let processHandle;
@@ -83,7 +83,7 @@ async function testServer() {
   const fresh = await get("api/state");
   assert.equal(fresh.first_run, true);
   assert.equal(fresh.setup.extension_present, fs.existsSync(chromeManifest));
-  assert.equal(fresh.setup.extension_id, "iniinbobdkokjobaopkenhoedkmcbicb");
+  assert.equal(fresh.setup.extension_ids.at(-1), "iniinbobdkokjobaopkenhoedkmcbicb");
   assert.equal(path.resolve(fresh.setup.extension_folder), extension);
   assert.equal(fresh.setup.chrome_version, null);
   assert.equal(fresh.setup.bundled_extension_version, fs.existsSync(chromeManifest) ? bundledVersion : null);
@@ -120,6 +120,7 @@ async function testServer() {
   assert.equal((await request("api/ping")).status, 204);
   assert.equal((await request("/api/state")).status, 404);
   assert.equal((await post("api/startup", { enabled: "yes" })).status, 400);
+  assert.equal((await post("api/uninstall", {})).status, 409);
   assert.equal((await post("api/preferences", fresh, "https://example.org")).status, 403);
   const unsupported = { id: "midjourney", method: "browser", revision: fresh.revision };
   assert.equal((await post("api/connect", unsupported, "https://example.org")).status, 403);

@@ -16,6 +16,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, Sen
 pub const HOST_NAME: &str = "com.halo.muse";
 /// Fixed by the "key" in extension/manifest.json.
 pub const EXTENSION_ID: &str = "iniinbobdkokjobaopkenhoedkmcbicb";
+/// Set this to the assigned Chrome Web Store ID after creating the listing. See docs/WEBSTORE.md.
+pub const WEB_STORE_EXTENSION_ID: Option<&str> = None;
+pub const REGISTRY_KEY: &str = r"Software\Google\Chrome\NativeMessagingHosts\com.halo.muse";
+
+pub fn extension_ids(store: Option<&str>) -> impl Iterator<Item = &str> {
+    store.filter(|id| *id != EXTENSION_ID).into_iter().chain([EXTENSION_ID])
+}
 
 pub fn manifest_path() -> std::path::PathBuf {
     crate::providers::browser_data_file(&format!("{HOST_NAME}.json"))
@@ -180,25 +187,44 @@ pub fn register() {
     if let Some(dir) = manifest_path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let manifest = json!({
-        "name": HOST_NAME,
-        "description": "Halo widget",
-        "path": exe,
-        "type": "stdio",
-        "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],
-    });
+    let manifest = host_manifest(&exe, WEB_STORE_EXTENSION_ID);
     if std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest).unwrap_or_default()).is_err() {
         return;
     }
 
     unsafe {
         let mut key: HKEY = null_mut();
-        let sub = wide(&format!("Software\\Google\\Chrome\\NativeMessagingHosts\\{HOST_NAME}"));
+        let sub = wide(REGISTRY_KEY);
         if RegCreateKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, null_mut(), 0, KEY_SET_VALUE, null_mut(), &mut key, null_mut()) != 0 {
             return;
         }
         let value = wide(&manifest_path.display().to_string());
         RegSetValueExW(key, null_mut(), 0, REG_SZ, value.as_ptr() as *const u8, (value.len() * 2) as u32);
         RegCloseKey(key);
+    }
+}
+
+fn host_manifest(exe: &std::path::Path, store: Option<&str>) -> Value {
+    json!({
+        "name": HOST_NAME,
+        "description": "Halo widget",
+        "path": exe,
+        "type": "stdio",
+        "allowed_origins": extension_ids(store).map(|id| format!("chrome-extension://{id}/")).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_accepts_web_store_and_unpacked_extensions() {
+        let exe = std::path::Path::new(r"C:\Halo\Halo.exe");
+        let web_store = "abcdefghijklmnopabcdefghijklmnop";
+        assert_eq!(host_manifest(exe, Some(web_store))["allowed_origins"], json!([
+            format!("chrome-extension://{web_store}/"), format!("chrome-extension://{EXTENSION_ID}/"),
+        ]));
+        assert_eq!(host_manifest(exe, None)["allowed_origins"], json!([format!("chrome-extension://{EXTENSION_ID}/")]));
     }
 }

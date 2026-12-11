@@ -1,9 +1,31 @@
 param(
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
-    [switch]$Offline
+    [switch]$Offline,
+    [switch]$BuildOnly,
+    [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
+if ($BuildOnly -and $SkipBuild) { throw 'Choose either -BuildOnly or -SkipBuild.' }
+
+function Sign-Halo([string]$File) {
+    $template = $env:HALO_SIGN_COMMAND
+    if (-not $template) { return }
+    $filePath = (Resolve-Path -LiteralPath $File).Path
+    $LASTEXITCODE = 0
+    if ($template -eq 'azure') {
+        if (-not $env:HALO_SIGN_DLIB -or -not $env:HALO_SIGN_METADATA) {
+            throw 'Azure signing needs HALO_SIGN_DLIB and HALO_SIGN_METADATA.'
+        }
+        & signtool.exe sign /dlib $env:HALO_SIGN_DLIB /dmdf $env:HALO_SIGN_METADATA /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 $filePath
+    } else {
+        if (-not $template.Contains('{file}')) { throw 'HALO_SIGN_COMMAND needs a {file} placeholder.' }
+        $quoted = "'" + $filePath.Replace("'", "''") + "'"
+        . ([scriptblock]::Create($template.Replace('{file}', $quoted)))
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Halo signing failed ($LASTEXITCODE)." }
+}
+
 $root = Split-Path $PSScriptRoot -Parent
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 if (-not [IO.Path]::IsPathRooted($target)) { $target = Join-Path $root $target }
@@ -18,13 +40,16 @@ $flags = foreach ($prefix in $prefixes) {
         "--remap-path-prefix=$($prefix.Replace('\', '/'))=/_halo_build"
     }
 }
-try {
-    $env:CARGO_ENCODED_RUSTFLAGS = (@($previousFlags) + $flags | Where-Object { $_ }) -join $separator
-    & cargo @build
-    if ($LASTEXITCODE -ne 0) { throw "Halo build failed ($LASTEXITCODE)" }
-} finally {
-    $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
+if (-not $SkipBuild) {
+    try {
+        $env:CARGO_ENCODED_RUSTFLAGS = (@($previousFlags) + $flags | Where-Object { $_ }) -join $separator
+        & cargo @build
+        if ($LASTEXITCODE -ne 0) { throw "Halo build failed ($LASTEXITCODE)" }
+    } finally {
+        $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
+    }
 }
+if ($BuildOnly) { return }
 
 $rustTarget = (rustc -vV | Select-String '^host: ').Line.Substring(6)
 $metadataArgs = @('metadata', '--locked', '--format-version', '1', '--filter-platform', $rustTarget,
@@ -42,7 +67,8 @@ $staging = Join-Path $packageRoot ("package-" + [guid]::NewGuid().ToString('N'))
 $portable = Join-Path $staging $name
 New-Item -ItemType Directory -Path $portable -Force | Out-Null
 try {
-    Copy-Item -LiteralPath (Join-Path $target 'release/halo.exe') -Destination (Join-Path $portable 'Halo.exe')
+    $exe = Join-Path $portable 'Halo.exe'
+    Copy-Item -LiteralPath (Join-Path $target 'release/halo.exe') -Destination $exe
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $portable
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $portable
     Copy-Item -LiteralPath (Join-Path $root 'extension') -Destination $portable -Recurse
@@ -58,6 +84,7 @@ try {
             throw "MIT notice is missing for $($crate.name)"
         }
     }
+    Sign-Halo $exe
     Compress-Archive -LiteralPath $portable -DestinationPath $zip -Force
 } finally {
     $resolved = (Resolve-Path -LiteralPath $staging).Path

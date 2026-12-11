@@ -482,18 +482,24 @@ async function checkCurrentChromeProfile() {
   if (view !== "setup" || probingExtension) return;
   probingExtension = true;
   const runtime = globalThis.chrome?.runtime;
-  extensionProfile = typeof runtime?.sendMessage === "function" ? await new Promise(resolve => {
-    const timer = setTimeout(() => resolve(null), 2000);
-    try {
-      runtime.sendMessage(setup.extension_id, { type: "halo-settings-check" }, reply => {
-        clearTimeout(timer);
-        resolve(!runtime.lastError && reply?.installed === true ? reply : null);
+  extensionProfile = null;
+  if (typeof runtime?.sendMessage === "function") {
+    for (const id of setup.extension_ids ?? []) {
+      extensionProfile = await new Promise(resolve => {
+        const timer = setTimeout(() => resolve(null), 2000);
+        try {
+          runtime.sendMessage(id, { type: "halo-settings-check" }, reply => {
+            clearTimeout(timer);
+            resolve(!runtime.lastError && reply?.installed === true ? reply : null);
+          });
+        } catch {
+          clearTimeout(timer);
+          resolve(null);
+        }
       });
-    } catch {
-      clearTimeout(timer);
-      resolve(null);
+      if (extensionProfile) break;
     }
-  }) : null;
+  }
   probingExtension = false;
   if (view === "setup") renderSetup();
 }
@@ -889,6 +895,19 @@ function saveCustom(event) {
 }
 
 class SettingsClosed extends Error {}
+
+$("uninstall").addEventListener("click", async () => {
+  const control = $("uninstall");
+  control.disabled = true;
+  try {
+    await request("api/uninstall", {});
+    status("Check the Halo confirmation dialog.");
+  } catch (error) {
+    if (!(error instanceof SettingsClosed)) status(error.message, true);
+  } finally {
+    control.disabled = false;
+  }
+});
 
 async function request(route, body) {
   let response, data;

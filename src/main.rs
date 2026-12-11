@@ -5,6 +5,7 @@
 //! Plain Win32 + GDI+: no webview, no runtime.
 
 mod activity;
+mod distribution;
 mod gfx;
 mod http;
 mod launch;
@@ -149,9 +150,11 @@ fn main() {
             return;
         }
         Some("--http-get") => { http::run_worker(); return; }
+        Some("--uninstall") => { distribution::uninstall(None); return; }
         _ => {}
     }
     let open_settings = mode.as_deref() == Some("--settings");
+    if distribution::handle_launch(open_settings) { return; }
     unsafe {
         // Only one copy at a time (matters with "Start with Windows"). Launching it again
         // brings the running widget back instead of silently doing nothing.
@@ -347,6 +350,10 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_APP_SETTINGS_CHANGED => {
             reload_preferences();
+            0
+        }
+        distribution::WM_UNINSTALL => {
+            distribution::uninstall(Some(hwnd));
             0
         }
         WM_APP_SHOW => {

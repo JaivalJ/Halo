@@ -332,7 +332,7 @@ async function main() {
       header.writeUInt32LE(body.length);
       const result = spawnSync(exe, ["chrome-extension://iniinbobdkokjobaopkenhoedkmcbicb/"], {
         input: Buffer.concat([header, body]),
-        env: { ...process.env, APPDATA: appdata },
+        env: { ...process.env, APPDATA: appdata, HALO_NO_INSTALL_PROMPT: "1" },
         timeout: 5000,
       });
       assert.ifError(result.error);

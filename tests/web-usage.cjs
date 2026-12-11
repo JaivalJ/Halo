@@ -120,7 +120,7 @@ async function main() {
     assert.deepEqual(rejected.stdout, Buffer.from([0, 0]));
 
     const hostArgs = ["chrome-extension://iniinbobdkokjobaopkenhoedkmcbicb/"];
-    const hostEnv = { ...process.env, APPDATA: appdata };
+    const hostEnv = { ...process.env, APPDATA: appdata, HALO_NO_INSTALL_PROMPT: "1" };
     function frame(payload) {
       const body = Buffer.from(JSON.stringify(payload));
       const header = Buffer.alloc(4);

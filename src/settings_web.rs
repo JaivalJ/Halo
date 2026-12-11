@@ -32,6 +32,13 @@ pub fn open() -> io::Result<()> {
     Ok(())
 }
 
+pub fn close() {
+    if let Some(mut child) = OPEN.lock().unwrap().take() {
+        drop(child.stdin.take());
+        let _ = child.wait();
+    }
+}
+
 pub fn run(print_url: bool) -> io::Result<()> {
     let mut guid = unsafe { std::mem::zeroed::<windows_sys::core::GUID>() };
     if unsafe { CoCreateGuid(&mut guid) } < 0 {
@@ -129,6 +136,7 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str, launch_apps: bool) ->
             Ok(input) if route == "api/connect" => connect(&input, launch_apps),
             Ok(input) if route == "api/check-usage" => check_usage(&input, launch_apps),
             Ok(input) if route == "api/startup" => update_startup(&input),
+            Ok(_) if route == "api/uninstall" => request_uninstall(launch_apps),
             _ => ("400 Bad Request", json!({"error":"Invalid settings request"})),
         };
         json_response(&mut stream, status, &output)?;
@@ -249,7 +257,7 @@ fn setup_state() -> Value {
     }).collect();
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
-        "extension_id": crate::native_host::EXTENSION_ID,
+        "extension_ids": crate::native_host::extension_ids(crate::native_host::WEB_STORE_EXTENSION_ID).collect::<Vec<_>>(),
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "api": api,
@@ -290,13 +298,18 @@ fn save_preferences(prefs: &Preferences, notify: bool) -> Result<(), (&'static s
     Ok(())
 }
 
-fn notify_widget(message: u32, flag: usize) {
+fn notify_widget(message: u32, flag: usize) -> bool {
     unsafe {
         let pill = FindWindowW(crate::wide("HaloPill").as_ptr(), null());
-        if !pill.is_null() {
-            PostMessageW(pill, message, flag, 0);
-        }
+        !pill.is_null() && PostMessageW(pill, message, flag, 0) != 0
     }
+}
+
+fn request_uninstall(launch_apps: bool) -> (&'static str, Value) {
+    if launch_apps && notify_widget(crate::distribution::WM_UNINSTALL, 0) {
+        return ("200 OK", json!({}));
+    }
+    ("409 Conflict", json!({"error":"Open Settings from the Halo widget to uninstall Halo."}))
 }
 
 fn check_usage(input: &Value, notify: bool) -> (&'static str, Value) {

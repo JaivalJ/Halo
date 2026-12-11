@@ -1,0 +1,7 @@
+# Publish the Halo Chrome extension
+
+1. Register a Chrome Web Store developer account and pay the one-time US$5 registration fee. [Chrome Web Store developer registration](https://developer.chrome.com/docs/webstore/register)
+2. Run `./tools/package-webstore.ps1` from the repository root. It creates `dist/Halo-extension-<ver>-webstore.zip`, using the version in `extension/manifest.json`. Upload that ZIP as a new item in the Developer Dashboard. The package includes the 128 × 128 listing icon and Chrome assigns the item its own extension ID. [Upload an extension](https://developer.chrome.com/docs/webstore/publish)
+3. Complete **Store listing** and **Privacy practices** using [the listing draft](../store/listing.md). Upload at least one 1280 × 800 screenshot showing Halo in use. Set the privacy policy URL to the public [Halo privacy policy](https://github.com/JaivalJ/Halo/blob/main/PRIVACY.md) after the file is merged. [Chrome Web Store listing requirements](https://developer.chrome.com/docs/webstore/cws-dashboard-listing)
+4. Copy the assigned item ID into `WEB_STORE_EXTENSION_ID` in [src/native_host.rs](../src/native_host.rs) as `Some("the-assigned-id")`. Release the Windows build containing that ID. Relaunching Halo updates the Chrome native messaging manifest to permit both the store and unpacked IDs.
+5. Verify that Settings detects the store extension in the current Chrome profile and that a supported usage reading reaches the released Windows widget. Submit the listing for review when the compatible Windows build and privacy policy are available.
