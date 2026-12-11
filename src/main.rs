@@ -5,6 +5,7 @@
 //! Plain Win32 + GDI+: no webview, no runtime.
 
 mod activity;
+mod alerts;
 mod distribution;
 mod gfx;
 mod http;
@@ -13,9 +14,12 @@ mod native_host;
 mod preferences;
 mod providers;
 mod settings_web;
+mod snapshot;
+mod sync_status;
 mod timefmt;
 mod toasts;
 mod ui;
+mod updates;
 
 use std::cell::Cell;
 use std::io::Write;
@@ -49,6 +53,7 @@ pub struct Status {
     pub plan: Option<String>,
     pub limits: Vec<providers::Limit>,
     pub error: Option<String>,
+    pub sync_error: Option<sync_status::Error>,
     pub updated_at: Option<i64>,
     pub from_browser: bool,
     pub open_only: bool,
@@ -151,6 +156,8 @@ fn main() {
         }
         Some("--http-get") => { http::run_worker(); return; }
         Some("--uninstall") => { distribution::uninstall(None); return; }
+        Some("--check-updates") => { updates::run_worker(); return; }
+        Some("--open-update") => { launch::run_open_update(); return; }
         _ => {}
     }
     let open_settings = mode.as_deref() == Some("--settings");
@@ -182,6 +189,7 @@ fn main() {
                 plan: None,
                 limits: Vec::new(),
                 error: None,
+                sync_error: None,
                 updated_at: None,
                 from_browser: false,
                 open_only: !providers::has_automatic_usage(p.id()),
@@ -391,7 +399,10 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             0
         }
         WM_TIMER => {
-            if wp == TIMER_FETCH {
+            if wp == alerts::TIMER {
+                alerts::dismiss(hwnd);
+                alerts::refresh(hwnd);
+            } else if wp == TIMER_FETCH {
                 spawn_fetch();
             } else if wp == TIMER_TICK {
                 let expired = {
@@ -413,12 +424,18 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 restore_topmost(hwnd);
                 render_card();
+                alerts::refresh(hwnd);
             }
             0
         }
         WM_APP_DATA => {
             render_pill();
             render_card();
+            alerts::refresh(hwnd);
+            0
+        }
+        alerts::MESSAGE => {
+            alerts::callback(hwnd, wp as u32, lp as u32);
             0
         }
         WM_DPICHANGED => {
@@ -439,10 +456,12 @@ unsafe extern "system" fn pill_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         msg if msg != 0 && msg == TASKBAR_CREATED.get() => {
             log_event("taskbar created");
+            alerts::dismiss(hwnd);
             refresh_placement(hwnd);
             0
         }
         WM_DESTROY => {
+            alerts::dismiss(hwnd);
             PostQuitMessage(0);
             0
         }
@@ -487,7 +506,7 @@ fn apply_provider_preferences(st: &mut Vec<Status>, prefs: &Preferences) {
         st.push(Status {
             id: id.clone(), name: custom.name.clone(), color: 0xFF9C_B4E8, icon,
             custom: true, plan: None, limits: vec![],
-            error: None, updated_at: None, from_browser: false, open_only: true, done: vec![],
+            error: None, sync_error: None, updated_at: None, from_browser: false, open_only: true, done: vec![],
         });
     }
     for row in st {
@@ -765,6 +784,7 @@ unsafe fn monitor_area(monitor: HMONITOR) -> RECT {
 
 fn spawn_fetch() {
     queue_fetch(FETCH_ALL);
+    updates::check_if_due(PREFS.lock().unwrap().check_for_updates);
 }
 
 fn queue_fetch(kind: u8) {
@@ -796,16 +816,19 @@ fn fetch_usage(browser_only: bool) {
             None if selected == Source::File => providers::cached::file(id),
             None => Ok(providers::Usage::new(None, vec![])),
         };
-        Some((id, source, result))
+        let sync_error = if preferences::allows_browser(id, &prefs) { sync_status::current(id) } else { None };
+        Some((id, source, result, sync_error))
     }).collect();
     let changed = {
         let current = PREFS.lock().unwrap();
         let mut st = STATE.lock().unwrap();
         let mut changed = false;
-        for (id, source, result) in results {
+        for (id, source, result, sync_error) in results {
             if !current.enabled(id) || current.provider(id).source != source { continue; }
             let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
             changed |= apply_usage(status, source, browser_only, result, timefmt::now());
+            changed |= status.sync_error != sync_error;
+            status.sync_error = sync_error;
         }
         changed
     };
@@ -927,6 +950,7 @@ const ID_SETTINGS: usize = 1;
 const ID_REFRESH: usize = 2;
 const ID_HIDE: usize = 3;
 const ID_EXIT: usize = 4;
+const ID_UPDATE: usize = 5;
 
 fn open_settings_page() {
     if settings_web::open().is_err() {
@@ -938,6 +962,11 @@ unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, ID_SETTINGS, wide("Settings…").as_ptr());
     AppendMenuW(menu, MF_STRING, ID_REFRESH, wide("Refresh now").as_ptr());
+    if PREFS.lock().unwrap().check_for_updates {
+        if let Some((label, _)) = updates::available() {
+            AppendMenuW(menu, MF_STRING, ID_UPDATE, wide(&label).as_ptr());
+        }
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_HIDE, wide("Hide\tCtrl+Alt+U").as_ptr());
     AppendMenuW(menu, MF_STRING, ID_EXIT, wide("Exit").as_ptr());
@@ -951,6 +980,7 @@ unsafe fn show_menu(hwnd: HWND) {
     match cmd {
         ID_SETTINGS => open_settings_page(),
         ID_REFRESH => spawn_fetch(),
+        ID_UPDATE => { let _ = launch::open_update(); }
         ID_HIDE => hide_pill(hwnd),
         ID_EXIT => { DestroyWindow(hwnd); }
         _ => {}
@@ -971,6 +1001,7 @@ unsafe fn reload_preferences() {
                 status.plan = None;
                 status.limits.clear();
                 status.error = None;
+                status.sync_error = None;
                 status.updated_at = None;
                 status.from_browser = false;
                 status.open_only = source == Source::Shortcut || source == Source::Automatic && !providers::has_automatic_usage(&status.id);
@@ -979,6 +1010,7 @@ unsafe fn reload_preferences() {
         }
     }
     let topmost = next.topmost;
+    let check_updates = next.check_for_updates && !before.check_for_updates;
     *PREFS.lock().unwrap() = next;
     if TOPMOST.replace(topmost) != topmost {
         let z = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
@@ -988,8 +1020,9 @@ unsafe fn reload_preferences() {
     }
     render_pill();
     render_card();
+    alerts::refresh(pill_hwnd());
     restore_topmost(pill_hwnd());
-    if refetch { spawn_fetch(); }
+    if refetch { spawn_fetch(); } else if check_updates { updates::check_if_due(true); }
 }
 
 // ---- start with Windows (HKCU\...\Run) --------------------------------------
@@ -1036,7 +1069,7 @@ mod refresh_tests {
     fn loading(id: &str) -> Status {
         Status {
             id: id.into(), name: id.into(), color: 0, icon: Icon::Letter('T'), custom: false,
-            plan: None, limits: vec![], error: None, updated_at: None, from_browser: false,
+            plan: None, limits: vec![], error: None, sync_error: None, updated_at: None, from_browser: false,
             open_only: false, done: vec![],
         }
     }

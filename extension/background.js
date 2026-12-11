@@ -10,6 +10,8 @@ const webProviders = new Map([
   ["https://chat.mistral.ai", "le-chat"],
   ["https://www.kimi.com", "kimi"],
 ]);
+const syncProviders = new Map([...webProviders, ["https://gemini.google.com", "gemini"], ["https://muse.ai", "muse"]]);
+const syncDetails = new Set(["http_status", "invalid_response", "request_failed", "authentication", "ambiguous_session"]);
 
 function checkHaloConnection() {
   chrome.runtime.sendNativeMessage("com.halo.muse", {
@@ -34,8 +36,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (!msg) return;
   let out = null;
   const provider = webProviders.get(sender.origin);
-  if (provider && sender.frameId === 0 && msg.type === "usage-enabled") {
-    out = { action: "usage-enabled", provider };
+  const syncProvider = syncProviders.get(sender.origin);
+  if (syncProvider && sender.frameId === 0 && msg.type === "sync-error"
+      && ["signed_out", "unreadable"].includes(msg.error)) {
+    out = { provider: syncProvider, error: msg.error, detail: syncDetails.has(msg.detail) ? msg.detail : null };
+  } else if (syncProvider && sender.frameId === 0 && msg.type === "usage-enabled") {
+    out = { action: "usage-enabled", provider: syncProvider };
   } else if (provider && sender.frameId === 0 && msg.type === "web-usage") {
     out = { action: "web-usage", provider, plan: msg.plan, limits: msg.limits };
   }

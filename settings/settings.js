@@ -64,6 +64,7 @@ async function copyAddress(input) {
 
 function changed() {
   dirty = true;
+  $("save-controls").hidden = false;
   $("save").disabled = saving;
   $("discard").hidden = false;
   status("Unsaved changes");
@@ -119,13 +120,15 @@ function updateWidgetConnection(app, row) {
   const signedIn = (automatic || source === "local") && setup.cli[app.id]?.signed_in;
   const hasKey = (automatic || source === "api") && setup.api[app.id];
   const connected = Boolean(sampled || signedIn || hasKey);
+  const syncError = (automatic || source === "browser") && setup.readings[app.id]?.sync_error;
   const status = row.querySelector(".app-source");
-  const text = sampled ? "Connected · updated " + readingAge(sampled)
-    : connected ? "Connected" : source === "shortcut" ? "Shortcut" : "Not connected";
+  const text = syncError || (sampled ? "Connected · updated " + readingAge(sampled)
+    : connected ? "Connected" : source === "shortcut" ? "Shortcut" : "Not connected");
   if (status.textContent !== text) status.textContent = text;
-  status.dataset.recent = String(connected);
+  status.dataset.recent = String(connected && !syncError);
+  status.classList.toggle("extension-warning", Boolean(syncError));
   status.title = lastReading(sampled);
-  row.querySelector(".widget-connect").hidden = connected;
+  row.querySelector(".widget-connect").hidden = connected && !syncError;
 }
 
 function readingAge(seconds) {
@@ -558,6 +561,10 @@ function renderInstructions() {
     open.id = "open-usage-chrome";
     const state = make("p", "reading-note");
     state.id = "browser-reading";
+    const syncNote = make("p", "reading-note extension-warning");
+    syncNote.id = "browser-sync-error";
+    syncNote.hidden = true;
+    syncNote.setAttribute("role", "status");
     state.setAttribute("role", "status");
     const actions = make("div", "setup-actions");
     const address = make("input", "usage-address");
@@ -576,7 +583,7 @@ function renderInstructions() {
       }
     });
     actions.append(install, reload, open, copy);
-    card.append(state, actions, address);
+    card.append(state, syncNote, actions, address);
     box.append(card);
   }
 
@@ -705,9 +712,10 @@ function renderSetup() {
   const outdated = extensionProfile !== undefined && version !== null && bundled !== null && isOlderVersion(version, bundled);
   const isChrome = /Chrome\//.test(navigator.userAgent) && !/(Edg|OPR)\//.test(navigator.userAgent);
   let next = "checking";
-  if (outdated) next = "outdated";
+  if (extensionProfile === null && !isChrome) next = "other-browser";
+  else if (outdated) next = "outdated";
   else if (extensionProfile) next = "installed";
-  else if (extensionProfile === null) next = isChrome ? "missing" : "other-browser";
+  else if (extensionProfile === null) next = "missing";
   if (extensionState !== next) {
     extensionState = next;
     $("setup-chrome").open = next !== "installed";
@@ -725,6 +733,7 @@ function renderSetup() {
   $("extension-missing").hidden = setup.extension_present;
   const browser = $("browser-reading");
   if (browser) {
+    const syncError = setup.readings[setupApp]?.sync_error;
     const sampled = setup.readings[setupApp]?.sampled_at;
     const time = lastReading(sampled);
     const messages = {
@@ -734,9 +743,13 @@ function renderSetup() {
       outdated: warning,
       installed: time ? "Last reading from Chrome " + time : "Waiting for the first reading from Chrome.",
     };
-    if (browser.textContent !== messages[extensionState]) browser.textContent = messages[extensionState];
-    browser.dataset.recent = String(Boolean(installed && time && Date.now() / 1000 - sampled < 86400));
+    const text = messages[extensionState];
+    if (browser.textContent !== text) browser.textContent = text;
+    browser.dataset.recent = String(Boolean(!syncError && installed && time && Date.now() / 1000 - sampled < 86400));
     browser.classList.toggle("extension-warning", outdated);
+    const note = $("browser-sync-error");
+    if (note.textContent !== (syncError ?? "")) note.textContent = syncError ?? "";
+    note.hidden = !syncError;
     $("show-extension-steps").hidden = installed || outdated;
     $("copy-extension-address").hidden = !outdated;
     $("open-usage-chrome").className = installed ? "primary" : "secondary";
@@ -758,6 +771,15 @@ function renderSetup() {
 }
 
 let pendingConnection;
+function renderUpdateBanner() {
+  const update = prefs.check_for_updates && setup.update;
+  $("update-banner").hidden = !update;
+  if (update) {
+    $("update-release").textContent = update.label;
+    $("update-release").href = update.url;
+  }
+}
+
 async function checkConnection(refresh = false) {
   void checkCurrentChromeProfile();
   if (pendingConnection && !refresh) return;
@@ -767,6 +789,7 @@ async function checkConnection(refresh = false) {
     const data = await pending;
     if (pending !== pendingConnection) return;
     setup = data;
+    renderUpdateBanner();
     if (view === "setup") renderSetup();
     if (view === "widget") {
       for (const app of [...catalog, ...choicesForCustom()]) {
@@ -942,6 +965,8 @@ async function save() {
     $("discard").hidden = true;
     $("save-controls").hidden = view === "setup";
     status("Saved to Halo");
+    renderUpdateBanner();
+    void checkConnection();
     updatePreview();
     if (view === "setup") {
       renderInstructions();
@@ -988,7 +1013,9 @@ async function load(reload = false) {
     $("first-run-welcome").hidden = !data.first_run;
     status(reload ? "Saved settings restored" : "");
     $("startup").checked = data.startup;
-    for (const key of ["layout", "detail", "summary"]) $(key).value = prefs[key];
+    for (const key of ["layout", "detail", "summary", "alerts"]) $(key).value = prefs[key];
+    for (const id of ["check-for-updates", "welcome-updates"]) $(id).checked = prefs.check_for_updates;
+    renderUpdateBanner();
     $("topmost").checked = prefs.topmost;
     $("workspace").hidden = false;
     updatePreview();
@@ -1018,6 +1045,17 @@ $("topmost").addEventListener("change", event => {
   prefs.topmost = event.target.checked;
   changed();
 });
+$("alerts").addEventListener("change", event => {
+  prefs.alerts = event.target.value;
+  changed();
+});
+for (const id of ["check-for-updates", "welcome-updates"]) {
+  $(id).addEventListener("change", event => {
+    prefs.check_for_updates = event.target.checked;
+    for (const input of ["check-for-updates", "welcome-updates"]) $(input).checked = event.target.checked;
+    changed();
+  });
+}
 $("setup-app").addEventListener("change", event => {
   setupApp = event.target.value;
   $("setup-result").textContent = "";

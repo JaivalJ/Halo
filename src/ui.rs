@@ -266,6 +266,7 @@ const HEAD: f32 = 26.0;
 const LROW: f32 = 18.0;
 const BAR: f32 = 14.0;
 const MSG: f32 = 16.0;
+const SYNC_MSG: f32 = 3.0 * MSG;
 const SEP: f32 = 14.0;
 
 pub fn card_height(st: &[&Status]) -> f32 {
@@ -275,7 +276,9 @@ pub fn card_height(st: &[&Status]) -> f32 {
             h += SEP;
         }
         h += HEAD + (LROW + BAR) * p.limits.len() as f32;
-        if p.error.is_some() || p.limits.is_empty() {
+        if p.sync_error.is_some() {
+            h += SYNC_MSG;
+        } else if p.error.is_some() || p.limits.is_empty() {
             h += MSG;
         }
         if p.updated_at.is_some() {
@@ -338,7 +341,10 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
             y += LROW + BAR;
         }
 
-        if let Some(err) = &p.error {
+        if let Some(error) = p.sync_error {
+            c.wrapped_text(&error.message(&p.name), CP, y, inner, SYNC_MSG, 11.0, WARN);
+            y += SYNC_MSG;
+        } else if let Some(err) = &p.error {
             c.text(err, CP, y, inner, MSG, 11.0, false, WARN, Align::Left);
             y += MSG;
         } else if p.limits.is_empty() {

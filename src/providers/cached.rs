@@ -39,8 +39,13 @@ fn limit(value: &Value) -> Option<Limit> {
             Reading::Spend(currency, minor_units("spend_minor")?)
         }
     };
+    let max = if matches!(reading, Reading::CountLeft(_) | Reading::Credits(_)) {
+        value["max"].as_f64().filter(|n| n.is_finite() && *n > 0.0)
+    } else {
+        None
+    };
     let resets_at = value["resets_at"].as_i64().filter(|&n| (1..4_102_444_800).contains(&n));
-    Some(Limit { label, reading, resets_at })
+    Some(Limit { label, reading, max, resets_at })
 }
 
 fn decode(value: &Value) -> Option<Usage> {
@@ -54,7 +59,7 @@ fn decode(value: &Value) -> Option<Usage> {
 pub fn snapshot(value: &Value) -> Option<Value> {
     let usage = decode(value)?;
     let limits: Vec<_> = usage.limits.into_iter().map(|limit| {
-        match limit.reading {
+        let mut data = match limit.reading {
             Reading::PercentUsed(used) => json!({"label": limit.label, "used_percent": used, "resets_at": limit.resets_at}),
             Reading::CountLeft(left) => json!({"label": limit.label, "remaining": left, "resets_at": limit.resets_at}),
             Reading::Credits(credits) => json!({"label": limit.label, "credits": credits, "resets_at": limit.resets_at}),
@@ -62,7 +67,9 @@ pub fn snapshot(value: &Value) -> Option<Value> {
                 "currency": currency.code(), "resets_at": limit.resets_at}),
             Reading::Spend(currency, cents) => json!({"label": limit.label, "spend_minor": cents,
                 "currency": currency.code(), "resets_at": limit.resets_at}),
-        }
+        };
+        if let Some(max) = limit.max { data["max"] = json!(max); }
+        data
     }).collect();
     Some(json!({"updated_at": timefmt::now(), "plan": usage.plan, "limits": limits}))
 }

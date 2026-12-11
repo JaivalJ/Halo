@@ -19,16 +19,36 @@
   let lastKimiReading;
 
   async function get(path, headers = {}, body) {
-    const response = await fetch(new URL(path, location.origin), {
-      credentials: "same-origin",
-      redirect: "error",
-      cache: "no-store",
-      signal: AbortSignal.timeout(12_000),
-      headers: { accept: "application/json", ...headers },
-      ...(body ? { method: "POST", body } : {}),
-    });
-    if (!response.ok) throw new Error("Quota request failed");
-    return response.json();
+    let response;
+    try {
+      response = await fetch(new URL(path, location.origin), {
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+        headers: { accept: "application/json", ...headers },
+        ...(body ? { method: "POST", body } : {}),
+      });
+    } catch {
+      throw new SyncFailure("request_failed");
+    }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) throw new SyncFailure("authentication", "signed_out");
+      throw new SyncFailure("http_status");
+    }
+    try {
+      return await response.json();
+    } catch {
+      throw new SyncFailure("invalid_response");
+    }
+  }
+
+  class SyncFailure extends Error {
+    constructor(detail, error = "unreadable") {
+      super(detail);
+      this.detail = detail;
+      this.error = error;
+    }
   }
 
   function epoch(value) {
@@ -47,11 +67,12 @@
   async function claude() {
     const headers = { "anthropic-client-platform": "web_claude_ai" };
     const list = await get("/api/organizations", headers);
-    const organizations = Array.isArray(list) ? list : list.organizations;
+    const organizations = Array.isArray(list) ? list : list?.organizations;
     // An ambiguous browser session should not silently show someone else's workspace quota.
-    if (organizations?.length !== 1) return null;
+    if (!Array.isArray(organizations)) throw new SyncFailure("invalid_response");
+    if (organizations.length !== 1) throw new SyncFailure("ambiguous_session");
     const id = organizations[0]?.uuid;
-    if (!/^[0-9a-f-]{36}$/i.test(id ?? "")) return null;
+    if (!/^[0-9a-f-]{36}$/i.test(id ?? "")) throw new SyncFailure("invalid_response");
     const data = await get("/api/organizations/" + id + "/usage", headers);
     const fields = {
       five_hour: "Session",
@@ -67,7 +88,10 @@
   async function codex() {
     const session = await get("/api/auth/session");
     const token = session?.accessToken;
-    if (typeof token !== "string" || !token) return null;
+    if (typeof token !== "string" || !token) {
+      if (session && Object.keys(session).length === 0) throw new SyncFailure("authentication", "signed_out");
+      throw new SyncFailure("invalid_response");
+    }
     const headers = { authorization: "Bearer " + token };
     if (typeof session.account?.id === "string") headers["ChatGPT-Account-Id"] = session.account.id;
     const data = await get("/backend-api/wham/usage", headers);
@@ -122,8 +146,8 @@
     const fields = { chat: "Chat", imagine: "Image and video", voice: "Voice", build: "Build" };
     const limits = Object.entries(fields).flatMap(([key, label]) => {
       const gate = data[key] ?? data[key + "_gates"];
-      return gate?.allowance > 0 && Number.isSafeInteger(gate.remaining) && gate.remaining >= 0
-        ? [{ label, remaining: gate.remaining }] : [];
+      return Number.isSafeInteger(gate?.allowance) && gate.allowance > 0 && Number.isSafeInteger(gate.remaining) && gate.remaining >= 0
+        ? [{ label, remaining: gate.remaining, max: gate.allowance }] : [];
     });
     return { limits };
   }
@@ -149,7 +173,9 @@
     const quotas = quotaMap(data, 0);
     const limits = Object.entries(fields).flatMap(([key, label]) => {
       const remaining = quotas?.[key]?.remainingPoints;
-      return Number.isSafeInteger(remaining) && remaining >= 0 ? [{ label, remaining }] : [];
+      const max = quotas?.[key]?.points;
+      if (!Number.isSafeInteger(remaining) || remaining < 0) return [];
+      return [{ label, remaining, ...(Number.isSafeInteger(max) && max > 0 ? { max } : {}) }];
     });
     return { limits };
   }
@@ -157,6 +183,7 @@
   function kimi() {
     if (location.pathname.replace(/\/$/, "") !== "/membership/subscription") return null;
     const candidates = new Map();
+    let hasUsageCard = false;
     // Match the subscription meter's own label and details control in the same card.
     // A percentage elsewhere on the page can describe an individual task or an offer.
     for (const element of document.querySelectorAll("span, p, div, label")) {
@@ -167,6 +194,7 @@
         const text = card.innerText ?? "";
         if (text.length > 450) break;
         if (!/(view details|usage details|查看明细)/i.test(text)) continue;
+        hasUsageCard = true;
         const percents = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)];
         if (percents.length === 1) {
           const used = Number(percents[0][1].replace(",", "."));
@@ -179,7 +207,8 @@
         break;
       }
     }
-    if (candidates.size !== 1) return null;
+    if (!hasUsageCard) return null;
+    if (candidates.size !== 1) throw new SyncFailure("invalid_response");
     return { limits: [...candidates.values()] };
   }
 
@@ -189,15 +218,27 @@
     lastAttempt = Date.now();
     try {
       if (!(await chrome.runtime.sendMessage({ type: "usage-enabled" }))?.ok) return;
-      const usage = await read();
-      if (usage?.limits.length && document.visibilityState === "visible") {
+      let usage;
+      try {
+        usage = await read();
+        if (usage && !usage.limits.length) throw new SyncFailure("invalid_response");
+      } catch (failure) {
+        if (document.visibilityState === "visible") {
+          lastKimiReading = undefined;
+          await chrome.runtime.sendMessage({
+            type: "sync-error", error: failure.error ?? "unreadable", detail: failure.detail ?? "invalid_response",
+          });
+        }
+        return;
+      }
+      if (usage && document.visibilityState === "visible") {
         const reading = read === kimi ? JSON.stringify(usage) : undefined;
         if (reading !== undefined && reading === lastKimiReading) return;
         const reply = await chrome.runtime.sendMessage({ type: "web-usage", limits: usage.limits, plan: usage.plan });
         if (reply?.ok) lastKimiReading = reading;
       }
     } catch {
-      // A failed request leaves the last successful reading in Halo.
+      // Retry when the extension is available again.
     } finally {
       fetching = false;
     }

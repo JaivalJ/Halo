@@ -9,6 +9,8 @@ pub enum Detail { #[default] All, Hovered }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Summary { #[default] Weekly, Session, Tightest }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Alerts { Off, At80, #[default] At90 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Click { #[default] Automatic, Browser, Chat, Desktop, PerplexityApp, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Source { #[default] Automatic, Local, Browser, Api, File, Shortcut }
@@ -29,6 +31,7 @@ macro_rules! settings_values {
 settings_values!(Layout, Vertical = "vertical", Horizontal = "horizontal", Compact = "compact");
 settings_values!(Detail, All = "all", Hovered = "hovered");
 settings_values!(Summary, Weekly = "weekly", Session = "session", Tightest = "tightest");
+settings_values!(Alerts, Off = "off", At80 = "80", At90 = "90");
 settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop",
     PerplexityApp = "perplexity-app", Cli = "cli", None = "none");
 settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Api = "api", File = "file", Shortcut = "shortcut");
@@ -52,6 +55,8 @@ pub struct Preferences {
     pub layout: Layout,
     pub detail: Detail,
     pub summary: Summary,
+    pub alerts: Alerts,
+    pub check_for_updates: bool,
     pub topmost: bool,
     pub providers: BTreeMap<String, ProviderSettings>,
     pub custom: BTreeMap<String, CustomProvider>,
@@ -64,6 +69,8 @@ impl Default for Preferences {
             layout: Layout::Vertical,
             detail: Detail::All,
             summary: Summary::Weekly,
+            alerts: Alerts::At90,
+            check_for_updates: false,
             topmost: true,
             providers: BTreeMap::new(),
             custom: BTreeMap::new(),
@@ -89,6 +96,8 @@ impl Preferences {
         result.layout = Layout::read(value["layout"].as_str());
         result.detail = Detail::read(value["detail"].as_str());
         result.summary = Summary::read(value["summary"].as_str());
+        result.alerts = Alerts::read(value["alerts"].as_str());
+        result.check_for_updates = value["check_for_updates"].as_bool().unwrap_or(false);
         result.topmost = value["topmost"].as_bool().unwrap_or(true);
         if let Some(definitions) = value.get("custom").unwrap_or(&legacy_custom).as_object() {
             for (id, entry) in definitions {
@@ -164,6 +173,8 @@ impl Preferences {
             "layout": self.layout.key(),
             "detail": self.detail.key(),
             "summary": self.summary.key(),
+            "alerts": self.alerts.key(),
+            "check_for_updates": self.check_for_updates,
             "topmost": self.topmost,
             "providers": providers,
             "custom": custom,
@@ -209,6 +220,17 @@ pub fn allows_browser(id: &str, prefs: &Preferences) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alert_and_update_preferences_default_and_round_trip() {
+        let legacy = Preferences::parse(json!({"visible": ["gemini"]}), Value::Null);
+        assert_eq!(legacy.alerts, Alerts::At90);
+        assert!(!legacy.check_for_updates);
+        for alerts in [Alerts::Off, Alerts::At80, Alerts::At90] {
+            let saved = Preferences { alerts, check_for_updates: true, ..legacy.clone() };
+            assert!(Preferences::parse(saved.to_json(), Value::Null) == saved);
+        }
+    }
 
     #[test]
     fn defaults_to_chat_assistants_and_preserves_existing_selections() {

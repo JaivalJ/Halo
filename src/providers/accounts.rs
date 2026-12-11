@@ -307,13 +307,13 @@ fn balance(label: &str, currency: Currency, units: f64) -> Option<Limit> {
     if !(-1.0e15..=1.0e15).contains(&cents) {
         return None;
     }
-    Some(Limit { label: label.into(), reading: Reading::Balance(currency, cents as i64), resets_at: None })
+    Some(Limit { label: label.into(), reading: Reading::Balance(currency, cents as i64), max: None, resets_at: None })
 }
 
 fn spend(label: &str, units: f64) -> Option<Limit> {
     let cents = (units * 100.0).round();
     if !(-1.0e15..=1.0e15).contains(&cents) { return None; }
-    Some(Limit { label: label.into(), reading: Reading::Spend(Currency::Usd, cents as i64), resets_at: None })
+    Some(Limit { label: label.into(), reading: Reading::Spend(Currency::Usd, cents as i64), max: None, resets_at: None })
 }
 
 fn openai_cost(data: &Value) -> Vec<Limit> {
@@ -449,7 +449,7 @@ fn luma(data: &Value) -> Vec<Limit> {
 
 fn credit_limit(value: &Value) -> Option<Limit> {
     let credits = number(value).filter(|n| (0.0..=1.0e12).contains(n))?;
-    Some(Limit { label: "API credits".into(), reading: Reading::Credits(credits), resets_at: None })
+    Some(Limit { label: "API credits".into(), reading: Reading::Credits(credits), max: None, resets_at: None })
 }
 
 fn deepseek(data: &Value) -> Vec<Limit> {
@@ -467,6 +467,7 @@ fn poe(data: &Value) -> Vec<Limit> {
     data["current_point_balance"].as_u64().map(|points| Limit {
         label: "Available points".into(),
         reading: Reading::CountLeft(points),
+        max: None,
         resets_at: None,
     }).into_iter().collect()
 }

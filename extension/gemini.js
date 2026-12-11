@@ -148,23 +148,49 @@
     lastAttempt = { path, at: Date.now() };
     networkPath = undefined;
     try {
-      const response = await fetch(new URL(path, location.origin), {
-        credentials: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!response.ok || new URL(response.url).origin !== location.origin) return;
-      const usage = await readUsage(response);
-      if (usage && isActive() && path === usagePath()) {
+      if (!(await chrome.runtime.sendMessage({ type: "usage-enabled" }))?.ok) return;
+      let usage;
+      let failure;
+      try {
+        const response = await fetch(new URL(path, location.origin), {
+          credentials: "same-origin",
+          redirect: "error",
+          cache: "no-store",
+          signal: AbortSignal.timeout(15_000),
+        });
+        const origin = response.url ? new URL(response.url).origin : null;
+        if (response.status === 401 || response.status === 403 || origin === "https://accounts.google.com") {
+          failure = { error: "signed_out", detail: "authentication" };
+        } else if (!response.ok || origin !== location.origin) {
+          failure = { error: "unreadable", detail: "http_status" };
+        } else {
+          failure = { error: "unreadable", detail: "invalid_response" };
+          usage = await readUsage(response);
+        }
+      } catch {
+        failure ??= { error: "unreadable", detail: "request_failed" };
+      }
+      if (!isActive() || path !== usagePath()) return;
+      const fromNetwork = Boolean(usage);
+      if (!usage && failure.error !== "signed_out" && isUsagePage()) {
+        usage = readVisibleUsage();
+        if (usage && JSON.stringify([path, usage]) === lastVisibleReading) return;
+      }
+      if (usage) {
         const reply = await chrome.runtime.sendMessage({ type: "gemini-usage", usage });
-        if (reply?.ok) networkPath = path;
+        if (reply?.ok) {
+          if (fromNetwork) networkPath = path;
+          else lastVisibleReading = JSON.stringify([path, usage]);
+        }
+      } else {
+        lastVisibleReading = undefined;
+        const reply = await chrome.runtime.sendMessage({ type: "sync-error", ...failure });
+        if (reply?.ok && failure.error === "signed_out") networkPath = path;
       }
     } catch {
-      // Retry on focus or the next interval. Keep Halo's last successful reading.
+      // Retry when the extension is available again.
     } finally {
       pending = false;
-      if (networkPath !== path) void syncVisibleUsage();
     }
   }
 
