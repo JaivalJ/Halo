@@ -1,0 +1,570 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T05:34:02+00:00",
+  "title": "Design System: Halo Settings",
+  "extensions": {
+    "colorMeta": {
+      "carrier-navy": {
+        "role": "primary",
+        "displayName": "Carrier Navy",
+        "canonical": "#16325c",
+        "tonalRamp": [
+          "#192433",
+          "#223c63",
+          "#245398",
+          "#2f6bc6",
+          "#5a8cd8",
+          "#8cafe3",
+          "#c2d2ea",
+          "#eef1f7"
+        ]
+      },
+      "carrier-navy-hover": {
+        "role": "primary",
+        "displayName": "Carrier Navy, hover",
+        "canonical": "#234575",
+        "tonalRamp": [
+          "#1b2432",
+          "#263d5f",
+          "#2b5691",
+          "#386fbc",
+          "#6290d0",
+          "#91b1de",
+          "#c5d3e8",
+          "#eef2f6"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Ground",
+        "canonical": "#eef1f5",
+        "tonalRamp": [
+          "#21252c",
+          "#354050",
+          "#465b77",
+          "#5b769a",
+          "#7f95b3",
+          "#a5b5ca",
+          "#ced5df",
+          "#f0f2f4"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#999999",
+          "#b8b8b8",
+          "#d6d6d6",
+          "#f2f2f2"
+        ]
+      },
+      "stub-paper": {
+        "role": "neutral",
+        "displayName": "Stub Paper",
+        "canonical": "#fafbfd",
+        "tonalRamp": [
+          "#1d232f",
+          "#2c3b59",
+          "#365187",
+          "#4669af",
+          "#6d8ac5",
+          "#99add6",
+          "#c8d2e4",
+          "#eff1f5"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Border",
+        "canonical": "#d6dde8",
+        "tonalRamp": [
+          "#20252c",
+          "#333f51",
+          "#445879",
+          "#58739d",
+          "#7c93b6",
+          "#a4b3cc",
+          "#cdd4df",
+          "#f0f2f4"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#e2e8f0",
+        "tonalRamp": [
+          "#20252d",
+          "#314053",
+          "#405a7c",
+          "#5375a1",
+          "#7994b9",
+          "#a1b4ce",
+          "#ccd5e1",
+          "#f0f2f4"
+        ]
+      },
+      "perforation": {
+        "role": "neutral",
+        "displayName": "Perforation",
+        "canonical": "#cfd7e3",
+        "tonalRamp": [
+          "#21252c",
+          "#344050",
+          "#465977",
+          "#5a749b",
+          "#7e94b4",
+          "#a5b4ca",
+          "#ced4df",
+          "#f0f2f4"
+        ]
+      },
+      "input-border": {
+        "role": "neutral",
+        "displayName": "Input Border",
+        "canonical": "#adb9cb",
+        "tonalRamp": [
+          "#22252b",
+          "#36404e",
+          "#495a73",
+          "#5f7596",
+          "#8294b0",
+          "#a8b4c8",
+          "#cfd5de",
+          "#f1f2f4"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#16233a",
+        "tonalRamp": [
+          "#1d2430",
+          "#2a3c5a",
+          "#345389",
+          "#436bb1",
+          "#6b8cc7",
+          "#97afd8",
+          "#c8d2e5",
+          "#eff1f5"
+        ]
+      },
+      "secondary-ink": {
+        "role": "neutral",
+        "displayName": "Secondary Ink",
+        "canonical": "#4c5a72",
+        "tonalRamp": [
+          "#22252a",
+          "#38404d",
+          "#4b5971",
+          "#627493",
+          "#8594ad",
+          "#a9b4c6",
+          "#d0d4dd",
+          "#f1f2f4"
+        ]
+      },
+      "muted-ink": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#65738b",
+        "tonalRamp": [
+          "#23252a",
+          "#3a404b",
+          "#4f5a6d",
+          "#67758e",
+          "#8995a9",
+          "#acb5c3",
+          "#d1d5db",
+          "#f1f2f3"
+        ]
+      },
+      "on-navy": {
+        "role": "neutral",
+        "displayName": "On-Navy",
+        "canonical": "#c5d3ea",
+        "tonalRamp": [
+          "#1c2430",
+          "#293c5b",
+          "#32548b",
+          "#416cb4",
+          "#698dc9",
+          "#96afd9",
+          "#c7d2e5",
+          "#eff1f6"
+        ]
+      },
+      "rail-line": {
+        "role": "neutral",
+        "displayName": "Rail Line",
+        "canonical": "#56739c",
+        "tonalRamp": [
+          "#20252c",
+          "#334052",
+          "#435a7a",
+          "#57749e",
+          "#7b94b7",
+          "#a3b4cc",
+          "#cdd5e0",
+          "#f0f2f4"
+        ]
+      },
+      "rail-dot": {
+        "role": "neutral",
+        "displayName": "Rail Dot",
+        "canonical": "#7390b9",
+        "tonalRamp": [
+          "#1f252d",
+          "#313f54",
+          "#3f597e",
+          "#5273a3",
+          "#7793bb",
+          "#a0b4cf",
+          "#cbd4e1",
+          "#f0f2f5"
+        ]
+      },
+      "rail-done": {
+        "role": "tertiary",
+        "displayName": "Rail Done",
+        "canonical": "#7fd1ae",
+        "tonalRamp": [
+          "#1c3028",
+          "#295b46",
+          "#328b65",
+          "#41b483",
+          "#69c9a0",
+          "#96d9bd",
+          "#c7e6d8",
+          "#eff6f3"
+        ]
+      },
+      "signal-yellow": {
+        "role": "secondary",
+        "displayName": "Signal Yellow",
+        "canonical": "#ffd34d",
+        "tonalRamp": [
+          "#3b3111",
+          "#775d0d",
+          "#bd8e00",
+          "#f5b800",
+          "#ffcd33",
+          "#ffdc70",
+          "#f7e7b6",
+          "#f9f6eb"
+        ]
+      },
+      "stamp-green": {
+        "role": "tertiary",
+        "displayName": "Stamp Green",
+        "canonical": "#2a7d5f",
+        "tonalRamp": [
+          "#1c3129",
+          "#285d4a",
+          "#2f8d6b",
+          "#3eb78b",
+          "#66cca7",
+          "#94dbc1",
+          "#c6e6db",
+          "#eff6f3"
+        ]
+      },
+      "stamp-red": {
+        "role": "tertiary",
+        "displayName": "Stamp Red",
+        "canonical": "#d64545",
+        "tonalRamp": [
+          "#341919",
+          "#642020",
+          "#9b2222",
+          "#c92c2c",
+          "#da5858",
+          "#e58a8a",
+          "#ebc1c1",
+          "#f7eeee"
+        ]
+      },
+      "red-text": {
+        "role": "tertiary",
+        "displayName": "Red Text",
+        "canonical": "#a72b35",
+        "tonalRamp": [
+          "#331a1c",
+          "#622328",
+          "#962730",
+          "#c3323e",
+          "#d55d66",
+          "#e28d94",
+          "#e9c3c6",
+          "#f6eeef"
+        ]
+      },
+      "stamp-grey": {
+        "role": "neutral",
+        "displayName": "Stamp Grey",
+        "canonical": "#8b97aa",
+        "tonalRamp": [
+          "#232629",
+          "#3a404a",
+          "#505b6d",
+          "#68768d",
+          "#8995a9",
+          "#adb5c3",
+          "#d1d5db",
+          "#f1f2f3"
+        ]
+      },
+      "quiet-hover": {
+        "role": "neutral",
+        "displayName": "Quiet Hover",
+        "canonical": "#e7edf6",
+        "tonalRamp": [
+          "#1d2430",
+          "#2a3d5a",
+          "#335689",
+          "#436fb2",
+          "#6b90c7",
+          "#97b1d8",
+          "#c7d3e5",
+          "#eff2f5"
+        ]
+      },
+      "step-chip": {
+        "role": "neutral",
+        "displayName": "Step Chip",
+        "canonical": "#e3ebf7",
+        "tonalRamp": [
+          "#1b2432",
+          "#253c60",
+          "#2a5493",
+          "#366dbe",
+          "#608ed2",
+          "#90b0df",
+          "#c4d3e8",
+          "#eef1f6"
+        ]
+      },
+      "night": {
+        "role": "neutral",
+        "displayName": "Night",
+        "canonical": "#0b1830",
+        "tonalRamp": [
+          "#192233",
+          "#213864",
+          "#234d9a",
+          "#2e64c7",
+          "#5986d9",
+          "#8baae4",
+          "#c2d0eb",
+          "#eef1f7"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "One h1 per view naming the current leg or view."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Pass names, column headings, legends, dialog titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Setup-method subheads."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Instructions and values, tabular numerals."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Hints, source notes, status lines."
+      },
+      "label": {
+        "displayName": "Field Label",
+        "purpose": "Tracked caps for pass field names and rail captions only."
+      },
+      "stamp": {
+        "displayName": "Stamp",
+        "purpose": "Uppercase stamp text; 10px in mini passes."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "view-in",
+        "value": "opacity 0 to 1, 150ms ease-out",
+        "purpose": "Each view fades in when shown."
+      },
+      {
+        "name": "save-in",
+        "value": "translateY(100%) to 0, 150ms ease-out",
+        "purpose": "Save bar slides up when changes appear."
+      },
+      {
+        "name": "stamp-land",
+        "value": "scale(1.25) rotate(-12deg) opacity 0 to scale(1) rotate(-6deg), 380ms cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "A stamp turning Connected lands on its pass."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "animation: none",
+        "purpose": "All three removed under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "single-column",
+        "value": "max-width: 899px"
+      },
+      {
+        "name": "mobile",
+        "value": "max-width: 639px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Navy primary action; Save, Done, Go to Widget, non-current step actions.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Save changes</button>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:8px 14px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}.ds-btn:focus-visible{outline:2px solid #16325c;outline-offset:2px}.ds-btn:disabled{opacity:.52;cursor:default}.ds-btn-primary{background:#16325c;color:#fff;border-color:#16325c}.ds-btn-primary:hover:not(:disabled){background:#234575}"
+    },
+    {
+      "name": "Current Step Action",
+      "kind": "button",
+      "refersTo": "button-step-action-current",
+      "description": "The step action on the pass that is the current leg; the only yellow button.",
+      "html": "<button class=\"ds-btn ds-btn-step\">Copy address</button>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:8px 14px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}.ds-btn:focus-visible{outline:2px solid #16325c;outline-offset:2px}.ds-btn:disabled{opacity:.52;cursor:default}.ds-btn-step{background:#ffd34d;color:#16233a;border-color:#ffd34d}.ds-btn-step:hover{text-decoration:underline}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "White bordered action: Copy folder path, Discard, Browse apps, Cancel.",
+      "html": "<button class=\"ds-btn ds-btn-secondary\">Discard changes</button>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:8px 14px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}.ds-btn:focus-visible{outline:2px solid #16325c;outline-offset:2px}.ds-btn:disabled{opacity:.52;cursor:default}.ds-btn-secondary{background:#fff;color:#16325c;border-color:#d6dde8}.ds-btn-secondary:hover:not(:disabled){background:#e7edf6}"
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Underlined navy link-button: Check connection, Add another app, Options; danger variant for Uninstall.",
+      "html": "<button class=\"ds-btn ds-btn-quiet\">Check connection</button> <button class=\"ds-btn ds-btn-quiet ds-danger\">Uninstall Halo…</button>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:8px 14px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}.ds-btn:focus-visible{outline:2px solid #16325c;outline-offset:2px}.ds-btn:disabled{opacity:.52;cursor:default}.ds-btn-quiet{background:transparent;color:#16325c;text-decoration:underline;text-underline-offset:.18em;padding-inline:4px}.ds-btn-quiet:hover{background:#e7edf6}.ds-danger{color:#a72b35}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "40px white field with cool border, used in copy rows, search and dialogs.",
+      "html": "<input class=\"ds-input\" value=\"chrome://extensions\" readonly>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-input{min-height:40px;padding:7px 10px;background:#fff;border:1px solid #adb9cb;border-radius:10px;font:inherit;color:inherit}.ds-input:focus-visible{outline:2px solid #16325c;outline-offset:2px}"
+    },
+    {
+      "name": "Navy Band and Tabs",
+      "kind": "nav",
+      "refersTo": "nav-tab",
+      "description": "Carrier band with brand and the three section tabs.",
+      "html": "<header class=\"ds-band\"><strong>Halo</strong><span class=\"ds-sub\">Settings</span><nav class=\"ds-tabs\"><button class=\"ds-tab\" aria-current=\"page\">Set up</button><button class=\"ds-tab\">Widget</button><button class=\"ds-tab\">Apps</button></nav></header>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-band{display:flex;align-items:center;gap:12px;padding:20px 24px 16px;background:#16325c;color:#fff}.ds-band strong{font-size:18px}.ds-sub{color:#c5d3ea}.ds-tabs{display:flex;gap:6px;margin-left:auto}.ds-tab{min-height:36px;padding:6px 14px;border:0;border-radius:10px;background:transparent;color:#c5d3ea;font:inherit;font-weight:600;cursor:pointer}.ds-tab:hover,.ds-tab[aria-current]{color:#fff;background:#ffffff1f}.ds-tab:focus-visible{outline:2px solid #ffd34d;outline-offset:2px}"
+    },
+    {
+      "name": "Itinerary Rail",
+      "kind": "nav",
+      "refersTo": "",
+      "description": "Setup legs on the navy band: done (mint), now (yellow), upcoming (hollow).",
+      "html": "<div class=\"ds-rail\"><button class=\"ds-leg\" data-done=\"true\"><span class=\"ds-dot\"></span><span class=\"ds-cap\">Step 1 · Done</span><span class=\"ds-name\">Chrome extension</span></button><button class=\"ds-leg\" data-current=\"true\" aria-current=\"step\"><span class=\"ds-dot\"></span><span class=\"ds-cap\">Step 2 · Now</span><span class=\"ds-name\">ChatGPT</span></button><button class=\"ds-leg\"><span class=\"ds-dot\"></span><span class=\"ds-cap\">Finish</span><span class=\"ds-name\">Done</span></button></div>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-rail{display:flex;padding:8px 6px;background:#16325c}.ds-leg{position:relative;flex:1 0 140px;padding:29px 12px 4px 0;border:0;background:transparent;color:#fff;text-align:left;font:inherit;font-weight:600;cursor:pointer}.ds-leg:last-child{flex:.44 0 82px}.ds-leg:not(:last-child)::before{content:'';position:absolute;top:8px;left:0;right:0;height:2px;background:#56739c}.ds-leg[data-done=true]::before{background:#7fd1ae}.ds-dot{position:absolute;top:0;left:0;width:18px;height:18px;border:2px solid #7390b9;border-radius:50%;background:#16325c}.ds-leg[data-done=true] .ds-dot{border-color:#7fd1ae;background:#7fd1ae}.ds-leg[data-current=true] .ds-dot{border-color:#ffd34d;background:#ffd34d;outline:4px solid #ffd34d45}.ds-cap{display:block;font-size:11px;line-height:1.3;letter-spacing:.12em;text-transform:uppercase;color:#c5d3ea}.ds-name{display:block;margin-top:4px}.ds-leg:hover .ds-name{text-decoration:underline}.ds-leg:focus-visible{outline:2px solid #ffd34d;outline-offset:2px}"
+    },
+    {
+      "name": "Stamp",
+      "kind": "chip",
+      "refersTo": "stamp",
+      "description": "Rotated state stamp; green connected, red attention, dashed grey pending.",
+      "html": "<span class=\"ds-stamp\" data-state=\"connected\">Connected</span> <span class=\"ds-stamp\" data-state=\"attention\">Needs attention</span> <span class=\"ds-stamp\" data-state=\"waiting\">Waiting</span> <span class=\"ds-stamp\" data-state=\"shortcut\">Shortcut only</span>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-stamp{display:inline-grid;place-items:center;width:fit-content;padding:5px 8px;border:2px solid #8b97aa;border-radius:999px;color:#4c5a72;transform:rotate(-6deg);font-size:11px;line-height:1.25;font-weight:700;letter-spacing:.085em;text-transform:uppercase}.ds-stamp[data-state=waiting],.ds-stamp[data-state=next],.ds-stamp[data-state=later],.ds-stamp[data-state=disconnected]{border-style:dashed}.ds-stamp[data-state=connected]{color:#2a7d5f;border-color:#2a7d5f}.ds-stamp[data-state=attention]{color:#a72b35;border-color:#d64545}"
+    },
+    {
+      "name": "Pass",
+      "kind": "card",
+      "refersTo": "pass",
+      "description": "Signature boarding pass: identity, tracked fields, steps, perforated stub with ring stamp.",
+      "html": "<article class=\"ds-pass\"><div class=\"ds-body\"><div class=\"ds-id\"><span class=\"ds-mark\" style=\"--app-color:#d97757\">C</span><h2>Claude</h2></div><dl class=\"ds-fields\"><div><dt class=\"ds-label\">Reads from</dt><dd>Chrome</dd></div><div><dt class=\"ds-label\">Shows</dt><dd>5-hour and weekly</dd></div><div><dt class=\"ds-label\">Stays on</dt><dd>This PC only</dd></div></dl></div><div class=\"ds-stub\"><span class=\"ds-label\">Status</span><span class=\"ds-stamp ds-ring\" data-state=\"connected\">Connected</span></div></article>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-mark{display:grid;place-items:center;flex:none;width:34px;height:34px;border:2px solid var(--app-color,#d6dde8);border-radius:50%;background:#f2f5fa;color:#16325c;font-size:14px;font-weight:700}.ds-label{font-size:11px;line-height:1.3;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#65738b}.ds-stamp{display:inline-grid;place-items:center;width:fit-content;padding:5px 8px;border:2px solid #8b97aa;border-radius:999px;color:#4c5a72;transform:rotate(-6deg);font-size:11px;line-height:1.25;font-weight:700;letter-spacing:.085em;text-transform:uppercase}.ds-stamp[data-state=waiting],.ds-stamp[data-state=next],.ds-stamp[data-state=later],.ds-stamp[data-state=disconnected]{border-style:dashed}.ds-stamp[data-state=connected]{color:#2a7d5f;border-color:#2a7d5f}.ds-stamp[data-state=attention]{color:#a72b35;border-color:#d64545}.ds-pass{display:grid;grid-template-columns:minmax(0,1fr) 180px;background:#fff;border:1px solid #d6dde8;border-radius:14px}.ds-body{padding:24px}.ds-id{display:flex;gap:12px;align-items:center}.ds-id .ds-mark{width:40px;height:40px}.ds-id h2{margin:0;font:700 21px/1.2 'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif}.ds-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:22px 0 0}.ds-fields dd{margin:4px 0 0;font-weight:600}.ds-stub{display:flex;flex-direction:column;align-items:center;gap:9px;padding:25px 16px 20px;border-left:2px dashed #cfd7e3;border-radius:0 13px 13px 0;background:#fafbfd}.ds-stub .ds-label{align-self:flex-start}.ds-ring{width:108px;height:108px;border-radius:50%;border-width:3px;margin-block:8px;padding-inline:12px}"
+    },
+    {
+      "name": "Mini Pass",
+      "kind": "card",
+      "refersTo": "mini-pass",
+      "description": "Pass shrunk to a row for Your apps, the widget list and the library.",
+      "html": "<button class=\"ds-mini\"><span class=\"ds-mbody\"><span class=\"ds-mark\" style=\"--app-color:#10a37f\">G</span><span><strong>ChatGPT / Codex</strong><br><small>Step 2</small></span></span><span class=\"ds-mstub\"><span class=\"ds-stamp\" data-state=\"next\" style=\"font-size:10px\">Next</span></span></button>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-mark{display:grid;place-items:center;flex:none;width:34px;height:34px;border:2px solid var(--app-color,#d6dde8);border-radius:50%;background:#f2f5fa;color:#16325c;font-size:14px;font-weight:700}.ds-stamp{display:inline-grid;place-items:center;width:fit-content;padding:5px 8px;border:2px solid #8b97aa;border-radius:999px;color:#4c5a72;transform:rotate(-6deg);font-size:11px;line-height:1.25;font-weight:700;letter-spacing:.085em;text-transform:uppercase}.ds-stamp[data-state=waiting],.ds-stamp[data-state=next],.ds-stamp[data-state=later],.ds-stamp[data-state=disconnected]{border-style:dashed}.ds-stamp[data-state=connected]{color:#2a7d5f;border-color:#2a7d5f}.ds-stamp[data-state=attention]{color:#a72b35;border-color:#d64545}.ds-mini{display:grid;grid-template-columns:minmax(0,1fr) 108px;width:100%;padding:0;text-align:left;background:#fff;border:1px solid #d6dde8;border-radius:14px;color:#16233a;font:inherit;cursor:pointer}.ds-mini:hover{background:#f7f9fc}.ds-mini:focus-visible{outline:2px solid #16325c;outline-offset:2px}.ds-mbody{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;padding:12px}.ds-mbody small{font-size:13px;color:#4c5a72}.ds-mstub{display:grid;place-items:center;padding:10px 12px;border-left:2px dashed #cfd7e3}"
+    },
+    {
+      "name": "Sticky Save Bar",
+      "kind": "custom",
+      "refersTo": "save-bar",
+      "description": "Fixed bottom bar shown only while changes are unsaved.",
+      "html": "<footer class=\"ds-save\"><span>You have unsaved changes</span><span class=\"ds-acts\"><button class=\"ds-b ds-sec\">Discard changes</button><button class=\"ds-b ds-pri\">Save changes</button></span></footer>",
+      "css": ":host{font:15px/1.45 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#16233a}.ds-save{display:flex;justify-content:space-between;align-items:center;gap:8px 16px;padding:12px 24px;background:#fff;border-top:1px solid #d6dde8}.ds-acts{display:flex;gap:8px}.ds-b{min-height:40px;padding:8px 14px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}.ds-pri{background:#16325c;color:#fff}.ds-pri:hover{background:#234575}.ds-sec{background:#fff;color:#16325c;border-color:#d6dde8}.ds-sec:hover{background:#e7edf6}.ds-b:focus-visible{outline:2px solid #16325c;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Itinerary and boarding pass",
+    "overview": "Setup is a short trip, not a form. A navy carrier band holds the brand, three plain tabs and, on the Set up view only, an itinerary rail whose legs are the Chrome extension, each AI on the widget, then Done. Below it every AI is a pass with the same anatomy: identity, three tracked-caps fields (Reads from, Shows, Stays on), numbered steps, and a stub behind a dashed perforation where a stamp states what is true right now. After setup the same passes, shrunk to mini passes, are the status view.\n\nThe palette is flat and cool: navy band, pale blue-grey ground, white pass stock with 1px cool borders. One yellow is held back for the step the user is on. The words stay plain; the travel metaphor lives in shape (rail, perforation, stamp), never in jargon. Light theme only; dark is undecided.",
+    "keyCharacteristics": [
+      "Navy carrier band with a full-width itinerary rail of done, now and upcoming legs.",
+      "Identical pass anatomy at every scale; a broken app keeps its pass and gets a Needs attention stamp.",
+      "Stamps: rotated (-6deg) uppercase pill or ring, solid for settled states, dashed for pending ones.",
+      "Flat colour: no box-shadows anywhere; depth comes from navy against ground against paper.",
+      "Per-app colour appears only as the ring around the app's round mark."
+    ],
+    "rules": [
+      {
+        "name": "The One Yellow Rule",
+        "body": "Signal yellow marks only the step the user is on: the current leg's dot and the current pass's step action (plus focus rings inside the navy band, where navy would vanish). A pass that is not the current leg renders its step action in plain navy.",
+        "section": "colors"
+      },
+      {
+        "name": "The Stamp Tells the Truth Rule",
+        "body": "State colour lives on stamps: green Connected, red Needs attention, grey for the rest. Dashed grey means \"not yet\" (waiting, not connected, next, later); solid grey means settled without a reading (shortcut, not needed, off).",
+        "section": "colors"
+      },
+      {
+        "name": "The App Ring Rule",
+        "body": "An app's accent colour (`--app-color`) appears only as the 2px ring around its round mark, never as a fill, text or border elsewhere.",
+        "section": "colors"
+      },
+      {
+        "name": "The Flat Stock Rule",
+        "body": "Surfaces are separated by border and tone, never by shadow or gradient fills. The rail's edge fade is a scroll mask, not a decorative gradient.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep Signal Yellow (#ffd34d) for the current leg's dot and the current pass's step action only.",
+      "**Do** give every app the same pass anatomy: mark and name, three fields, steps, perforated stub with a stamp.",
+      "**Do** keep a failing app on its pass with a Needs attention stamp (red #d64545 border, #a72b35 text) rather than hiding it.",
+      "**Do** use dashed stamp borders for pending states and solid for settled ones.",
+      "**Do** separate surfaces with 1px #d6dde8 borders and tone, and keep the 2px dashed #cfd7e3 perforation before every stub.",
+      "**Do** use plain words in captions and stamps (\"Step 2 · Next\", \"Connected\", \"Waiting\")."
+    ],
+    "donts": [
+      "**Don't** add box-shadows, glows beyond the current leg's ring, or gradient fills.",
+      "**Don't** use yellow for hover, emphasis, success or any non-current step.",
+      "**Don't** use an app's accent colour anywhere but the ring around its mark.",
+      "**Don't** use travel jargon (gate, boarding, flight) in copy; the metaphor is in the shapes.",
+      "**Don't** use tracked-caps labels as section kickers above headings; they label ticket fields and rail legs only."
+    ]
+  }
+}
