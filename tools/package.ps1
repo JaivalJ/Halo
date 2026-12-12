@@ -23,6 +23,12 @@ function Sign-Halo([string]$File) {
 $root = Split-Path $PSScriptRoot -Parent
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 if (-not [IO.Path]::IsPathRooted($target)) { $target = Join-Path $root $target }
+$rustTarget = if ($env:CARGO_BUILD_TARGET) { $env:CARGO_BUILD_TARGET } else {
+    (rustc -vV | Select-String '^host: ').Line.Substring(6)
+}
+$release = if ($env:CARGO_BUILD_TARGET) { Join-Path $target "$rustTarget/release" } else {
+    Join-Path $target 'release'
+}
 $build = @('build', '--locked', '--release', '--manifest-path', (Join-Path $root 'Cargo.toml'), '--target-dir', $target)
 if ($Offline) { $build += '--offline' }
 $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
@@ -48,15 +54,38 @@ if ($PrebuiltExe) {
     if (-not (Test-Path -LiteralPath $PrebuiltExe -PathType Leaf)) { throw "Prebuilt executable not found: $PrebuiltExe" }
     $sourceExe = (Resolve-Path -LiteralPath $PrebuiltExe).Path
 } else {
-    $sourceExe = Join-Path $target 'release/halo.exe'
+    $sourceExe = Join-Path $release 'halo.exe'
 }
 
-$rustTarget = (rustc -vV | Select-String '^host: ').Line.Substring(6)
 $metadataArgs = @('metadata', '--locked', '--format-version', '1', '--filter-platform', $rustTarget,
     '--manifest-path', (Join-Path $root 'Cargo.toml'))
 if ($Offline) { $metadataArgs += '--offline' }
 $metadata = & cargo @metadataArgs | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw "Cargo could not list packaged dependencies ($LASTEXITCODE)" }
+
+$loader = $null
+if ($rustTarget -eq 'x86_64-pc-windows-gnu') {
+    $sdk = $metadata.packages | Where-Object name -eq 'webview2-com-sys'
+    $pinnedLoader = Join-Path (Split-Path -Parent $sdk.manifest_path) 'x64/WebView2Loader.dll'
+    $expectedHash = (Get-FileHash -LiteralPath $pinnedLoader -Algorithm SHA256).Hash
+    $candidates = @(
+        Join-Path (Split-Path -Parent $sourceExe) 'WebView2Loader.dll'
+        $buildOutput = Join-Path $release 'build'
+        if (Test-Path -LiteralPath $buildOutput -PathType Container) {
+            Get-ChildItem -LiteralPath $buildOutput -Filter 'webview2-com-sys*' -Directory |
+                ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -Filter 'WebView2Loader.dll' -File } |
+                Where-Object { $_.FullName -match '[\\/]out[\\/]x64[\\/]WebView2Loader\.dll$' } |
+                Select-Object -ExpandProperty FullName
+        }
+    )
+    $loader = $candidates | Where-Object {
+        (Test-Path -LiteralPath $_ -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash -eq $expectedHash
+    } | Select-Object -First 1
+    if (-not $loader) {
+        throw 'Matching x64 WebView2Loader.dll missing. Build Halo or place the pinned SDK loader beside the prebuilt exe.'
+    }
+}
 
 $version = (Select-String -LiteralPath (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
 $name = "Halo-$version-windows-x64"
@@ -69,15 +98,24 @@ New-Item -ItemType Directory -Path $portable -Force | Out-Null
 try {
     $exe = Join-Path $portable 'Halo.exe'
     Copy-Item -LiteralPath $sourceExe -Destination $exe
+    if ($loader) { Copy-Item -LiteralPath $loader -Destination $portable }
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $portable
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $portable
     Copy-Item -LiteralPath (Join-Path $root 'extension') -Destination $portable -Recurse
     $notices = Join-Path $portable 'licenses'
     New-Item -ItemType Directory -Path $notices | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'assets/brands/LICENSE-LobeHub.txt') -Destination $notices
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'notices/Microsoft.Web.WebView2.txt') -Destination $notices
     foreach ($crate in $metadata.packages | Where-Object name -ne 'halo') {
         $dir = Split-Path -Parent $crate.manifest_path
         $license = Join-Path $dir 'LICENSE-MIT'
+        if (-not (Test-Path -LiteralPath $license -PathType Leaf)) {
+            $license = Join-Path $dir 'license-mit'
+        }
+        # These published crates declare MIT but omit the root license file from their packages.
+        if ($crate.name -in @('webview2-com', 'webview2-com-sys', 'webview2-com-macros')) {
+            $license = Join-Path $PSScriptRoot 'notices/webview2-rs-MIT.txt'
+        }
         if (Test-Path -LiteralPath $license -PathType Leaf) {
             Copy-Item -LiteralPath $license -Destination (Join-Path $notices "$($crate.name)-$($crate.version)-MIT.txt")
         } else {

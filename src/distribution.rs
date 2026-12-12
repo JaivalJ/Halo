@@ -240,8 +240,37 @@ fn copy_directory(source: &Path, dest: &Path) -> io::Result<u64> {
     Ok(bytes)
 }
 
-fn install(locations: &Locations, source_exe: &Path, open_settings: bool) -> io::Result<()> {
+fn copy_bundle(source_exe: &Path, bundle: &Path) -> io::Result<u64> {
     let source = source_exe.parent().unwrap();
+    let extension = source.join("extension");
+    check_directory(&extension)?;
+    if !extension.join("manifest.json").is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound,
+            "Keep the Halo Chrome extension folder (including manifest.json) beside Halo.exe and try again."));
+    }
+    let mut size = fs::copy(source_exe, bundle.join(EXE_NAME))?;
+    for file in ["README.md", "LICENSE", "WebView2Loader.dll"] {
+        let path = source.join(file);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 => {
+                size += fs::copy(path, bundle.join(file))?;
+            }
+            Ok(_) => return Err(io::Error::other(format!("The Halo bundle contains an invalid {file}."))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    size += copy_directory(&extension, &bundle.join("extension"))?;
+    let licenses = source.join("licenses");
+    match fs::symlink_metadata(&licenses) {
+        Ok(_) => size += copy_directory(&licenses, &bundle.join("licenses"))?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    Ok(size)
+}
+
+fn install(locations: &Locations, source_exe: &Path, open_settings: bool) -> io::Result<()> {
     let programs = locations.install.parent().unwrap();
     check_directory(programs)?;
     check_directory(&locations.install)?;
@@ -255,13 +284,7 @@ fn install(locations: &Locations, source_exe: &Path, open_settings: bool) -> io:
     let old_startup = read_registry(RUN_KEY, Some(RUN_VALUE));
     let result = (|| {
         fs::create_dir(&bundle)?;
-        let mut size = fs::copy(source_exe, bundle.join(EXE_NAME))?;
-        for file in ["README.md", "LICENSE"] {
-            size += fs::copy(source.join(file), bundle.join(file))?;
-        }
-        for dir in ["extension", "licenses"] {
-            size += copy_directory(&source.join(dir), &bundle.join(dir))?;
-        }
+        let size = copy_bundle(source_exe, &bundle)?;
 
         if let Some(widget) = Widget::find()? { widget.stop()?; }
         if existed { move_previous(&locations.install, &previous)?; }
@@ -592,6 +615,31 @@ mod tests {
         assert_eq!(launch_location(extracted, install, temp, false, false), LaunchLocation::Zip);
         assert_eq!(launch_location(zip, install, temp, true, false), LaunchLocation::Zip);
         assert_eq!(launch_location(&temp.join("qa/Halo"), install, temp, true, false), LaunchLocation::Extracted);
+    }
+
+    #[test]
+    fn install_bundle_requires_extension_and_copies_a_loader_without_optional_notices() {
+        let root = env::temp_dir().join(format!("halo-install-test-{}", std::process::id()));
+        let source = root.join("source");
+        let bundle = root.join("bundle");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&bundle).unwrap();
+        let exe = source.join(EXE_NAME);
+        fs::write(&exe, b"exe").unwrap();
+        fs::write(source.join("WebView2Loader.dll"), b"loader").unwrap();
+        let error = copy_bundle(&exe, &bundle).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(error.to_string().contains("extension folder"));
+
+        fs::create_dir(source.join("extension")).unwrap();
+        fs::write(source.join("extension/manifest.json"), b"{}").unwrap();
+        assert_eq!(copy_bundle(&exe, &bundle).unwrap(), 11);
+        assert_eq!(fs::read(bundle.join("WebView2Loader.dll")).unwrap(), b"loader");
+        assert!(bundle.join("extension/manifest.json").is_file());
+        for optional in ["README.md", "LICENSE", "licenses"] {
+            assert!(!bundle.join(optional).exists());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

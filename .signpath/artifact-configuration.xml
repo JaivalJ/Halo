@@ -4,6 +4,7 @@
     <parameter name="version" required="true" />
   </parameters>
   <zip-file>
+    <!-- This signing input contains Halo.exe. The portable package is assembled afterward. -->
     <pe-file path="Halo.exe" product-name="Halo" product-version="${version}" file-version="${version}">
       <authenticode-sign />
     </pe-file>
