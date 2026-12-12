@@ -7,8 +7,27 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 const script = fs.readFileSync(path.join(root, "extension/web-usage.js"), "utf8");
+const perplexityProbe = fs.readFileSync(path.join(root, "src/webview/perplexity.js"), "utf8");
+const perplexityFixture = require("./fixtures/perplexity.json");
 const reset = "2026-12-13T02:22:27Z";
 const resetSeconds = Date.parse(reset) / 1000;
+
+async function runPerplexityProbe(session) {
+  const calls = [];
+  const messages = [];
+  const window = { chrome: { webview: { postMessage: value => messages.push(JSON.parse(JSON.stringify(value))) } } };
+  vm.runInNewContext(perplexityProbe, {
+    AbortSignal, window, location: new URL("https://www.perplexity.ai/"),
+    fetch: async (url, options) => {
+      assert.equal(options.credentials, "same-origin");
+      assert.equal(options.redirect, "error");
+      calls.push(url);
+      return { ok: true, json: async () => url === "/api/auth/session" ? session : perplexityFixture.response };
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  return { calls, messages };
+}
 
 async function read(host, responses, enabled = true, page = "/", elements = []) {
   const calls = [];
@@ -57,16 +76,18 @@ async function main() {
   assert.equal(older.calls.length, 2);
   assert.equal(older.messages[0].plan, "pro");
   const perplexity = await read("www.perplexity.ai", {
-    "/rest/rate-limit/all": {
-      remaining_pro: 23, remaining_research: 0, remaining_labs: -1,
-      free_queries: { remaining_detail: { remaining: 5 } },
-    },
+    "/rest/rate-limit/all": perplexityFixture.response,
   });
-  assert.deepEqual(perplexity.messages[0].limits, [
-    { label: "Pro search", remaining: 23 },
-    { label: "Deep Research", remaining: 0 },
-    { label: "Free queries", remaining: 5 },
-  ]);
+  assert.deepEqual(perplexity.messages[0].limits, perplexityFixture.limits);
+  const guest = await runPerplexityProbe({});
+  assert.deepEqual(guest.calls, ["/api/auth/session"]);
+  assert.deepEqual(guest.messages, [{ error: "signed_out", detail: "authentication" }]);
+  const signedIn = await runPerplexityProbe({ user: { id: "fixture-only" } });
+  assert.deepEqual(signedIn.calls, ["/api/auth/session", "/rest/rate-limit/all"]);
+  assert.deepEqual(signedIn.messages, [{ quota: {
+    remaining_pro: 23, remaining_research: 0, remaining_labs: -1,
+    remaining_agentic_research: null, remaining_free: 5,
+  } }]);
   const id = "00000000-0000-0000-0000-000000000000";
   const claude = await read("claude.ai", {
     "/api/organizations": [{ uuid: id }],

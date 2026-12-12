@@ -12,7 +12,7 @@ pub enum Error {
 }
 
 impl Error {
-    fn parse(value: &Value) -> Option<Self> {
+    pub fn parse(value: &Value) -> Option<Self> {
         match value.as_str()? {
             "unreadable" => Some(Self::Unreadable),
             "signed_out" => Some(Self::SignedOut),
@@ -24,6 +24,13 @@ impl Error {
         match self {
             Self::Unreadable => format!("Couldn't read {app}'s usage. The site may have changed; check for a Halo update."),
             Self::SignedOut => format!("Sign in to {app} in Chrome to update."),
+        }
+    }
+
+    pub fn webview_message(self, app: &str) -> String {
+        match self {
+            Self::SignedOut => format!("Sign in to {app} inside Halo to update."),
+            Self::Unreadable => self.message(app),
         }
     }
 }

@@ -27,6 +27,11 @@ pub fn has_login() -> bool {
     })
 }
 
+pub fn current_browser_reading(usage: &Usage, now: i64) -> bool {
+    !usage.sampled_at.is_some_and(|at| now.saturating_sub(at) > 3600)
+        && !usage.limits.iter().any(|limit| limit.is_session() && limit.expired(now))
+}
+
 struct Backoff {
     retry: Option<Instant>,
     strikes: u32,

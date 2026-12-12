@@ -135,6 +135,8 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str, launch_apps: bool) ->
             Ok(input) if route == "api/preferences" => update_preferences(input, launch_apps),
             Ok(input) if route == "api/connect" => connect(&input, launch_apps),
             Ok(input) if route == "api/check-usage" => check_usage(&input, launch_apps),
+            Ok(input) if route == "api/webview-signin" => webview_signin(&input, launch_apps),
+            Ok(input) if route == "api/webview-signout" => webview_signout(&input),
             Ok(input) if route == "api/startup" => update_startup(&input),
             Ok(_) if route == "api/uninstall" => request_uninstall(launch_apps),
             _ => ("400 Bad Request", json!({"error":"Invalid settings request"})),
@@ -315,6 +317,7 @@ fn setup_state() -> Value {
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "local_signins": local_signins, "api": api, "files": files, "update": update,
         "preview": {"browser": browser_preview, "file": file_preview},
+        "webview": crate::webview::setup(),
     })
 }
 
@@ -369,13 +372,39 @@ fn request_uninstall(launch_apps: bool) -> (&'static str, Value) {
 fn check_usage(input: &Value, notify: bool) -> (&'static str, Value) {
     let id = input["id"].as_str().unwrap_or_default();
     let prefs = Preferences::load();
-    let source = prefs.provider(id).source;
-    if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File)
+    let source = preferences::effective_source(id, prefs.provider(id).source);
+    if notify && prefs.enabled(id) && matches!(source, Source::Webview) {
+        let _ = crate::webview::launch_poll(id);
+    } else if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File)
         || source == Source::Automatic && (cli_login(id).is_some_and(|(_, ready)| ready)
             || providers::accounts::has_key(id))) {
         notify_widget(crate::WM_APP_REFRESH, 1);
     }
     ("200 OK", setup_state())
+}
+
+fn webview_signin(input: &Value, launch_apps: bool) -> (&'static str, Value) {
+    let id = input["id"].as_str().unwrap_or_default();
+    if !crate::webview::supports(id) {
+        return ("400 Bad Request", json!({"error":"This app does not support signing in inside Halo."}));
+    }
+    if launch_apps && crate::webview::launch_signin(id).is_err() {
+        return ("500 Internal Server Error", json!({"error":"Halo could not start the sign-in window."}));
+    }
+    ("200 OK", json!({"opened": launch_apps}))
+}
+
+fn webview_signout(input: &Value) -> (&'static str, Value) {
+    let id = input["id"].as_str().unwrap_or_default();
+    if !crate::webview::supports(id) {
+        return ("400 Bad Request", json!({"error":"This app does not support signing in inside Halo."}));
+    }
+    match crate::webview::sign_out(id) {
+        Ok(()) => ("200 OK", setup_state()),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => ("409 Conflict",
+            json!({"error":"Close the Halo sign-in window or wait for the usage check, then try again."})),
+        Err(_) => ("500 Internal Server Error", json!({"error":"Windows could not delete this app's Halo sign-in data."})),
+    }
 }
 
 fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
@@ -393,6 +422,7 @@ fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
     let Some(source) = method else {
         return ("400 Bad Request", json!({"error":"That app uses a different connection method."}));
     };
+    if source == Source::Webview { return webview_signin(input, launch_apps); }
     if source == Source::Api {
         if let Some(key) = input["key"].as_str() {
             use providers::accounts::KeyError;
