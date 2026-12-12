@@ -27,8 +27,8 @@ Halo is a small, always-on-top Windows widget that shows how much usage you have
 
    | App | How Halo reads it | What you do |
    | --- | --- | --- |
-   | ChatGPT / Codex | Codex command-line sign-in or Chrome | Use your existing Codex sign-in, open the Codex sign-in from Halo, or open Codex usage in Chrome and sign in. |
-   | Claude | Claude Code sign-in or Chrome | Use your existing Claude Code sign-in, open the Claude Code sign-in from Halo, or sign in to Claude in Chrome and open its usage settings. |
+   | ChatGPT / Codex | Existing file-based Codex sign-in first, Chrome as fallback | Use the sign-in saved by Codex desktop or CLI. For Chrome, open Codex usage and sign in. |
+   | Claude | Existing Claude Code sign-in first, Chrome as fallback | Use your existing Claude Code sign-in. For Chrome, sign in to Claude and open its usage settings. |
    | Gemini | Chrome | Open a signed-in Gemini chat or the Gemini usage page. |
    | Perplexity | Chrome | Open Perplexity and sign in. |
    | Cursor | Chrome | Sign in to Cursor and open the usage dashboard. |
@@ -92,6 +92,8 @@ Right-click the widget and choose **Exit**. Download and extract the new ZIP. If
 ## Privacy
 
 Halo stores preferences and usage readings on your PC in `%APPDATA%\Halo`. Windows encrypts saved API keys for your Windows account. The extension sends usage and sync status to the local widget. For Muse, that can include reply status and a short excerpt used as a widget label. Halo makes usage requests only to the providers you connect. The optional update check contacts `api.github.com` and is off by default. Halo collects no telemetry.
+
+Halo can reuse your local Claude Code and Codex sign-ins to request account usage from Anthropic and OpenAI, respectively. Halo reads these sign-ins in place. Cursor usage comes from the Chrome extension using your existing Cursor web sign-in.
 
 Each time Halo starts, including when you run it as a portable app, it registers itself in your Windows account’s registry so the Chrome extension can reach the local widget. [Privacy policy](https://github.com/JaivalJ/Halo/blob/main/PRIVACY.md)
 

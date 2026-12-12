@@ -1,4 +1,4 @@
-//! Codex (ChatGPT plan) limits. Reads the token the Codex CLI already saved (read-only).
+//! Codex (ChatGPT plan) limits. Reads the file-based Codex sign-in (read-only).
 
 use super::{config_dir, get_json, read_json, Limit, OpenTarget, Provider, Usage};
 use serde_json::Value;
@@ -6,6 +6,7 @@ use serde_json::Value;
 pub struct Codex;
 
 const APP: &str = "Codex";
+pub const DESKTOP_APP_ID: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
 pub const CHAT_URL: &str = "https://chatgpt.com/";
 
 fn login() -> Result<Value, String> {
@@ -25,7 +26,7 @@ impl Provider for Codex {
 
     fn open(&self) -> OpenTarget {
         OpenTarget {
-            app_id: Some("OpenAI.Codex_2p2nqsd0c76g0!App"),
+            app_id: Some(DESKTOP_APP_ID),
             url: Some("https://chatgpt.com/codex"),
         }
     }
@@ -33,7 +34,8 @@ impl Provider for Codex {
     fn fetch(&self) -> Result<Usage, String> {
         let creds = login()?;
         let tokens = &creds["tokens"];
-        let token = tokens["access_token"].as_str().ok_or(format!("Not signed in to {APP}"))?;
+        let token = tokens["access_token"].as_str().filter(|token| !token.is_empty())
+            .ok_or_else(|| format!("Not signed in to {APP}"))?;
 
         let auth = format!("Bearer {token}");
         let mut headers = vec![("Authorization", auth.as_str())];

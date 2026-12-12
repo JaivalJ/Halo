@@ -13,6 +13,12 @@ mod packages;
 
 const PERPLEXITY_FAMILY: &str = "PerplexityAI.PerplexityApp_3jh4kjrg4dzr2";
 
+pub fn desktop_registered(app_id: &str) -> bool {
+    app_id.split_once('!').is_some_and(|(family, _)| {
+        packages::applications(family).iter().any(|id| id == app_id)
+    })
+}
+
 pub fn worker(mode: &str) -> io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command.arg(mode).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

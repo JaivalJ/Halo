@@ -68,6 +68,12 @@ impl Status {
     fn reading_is_stale(&self, now: i64) -> bool {
         self.updated_at.is_some_and(|at| now.saturating_sub(at) >= 24 * 60 * 60)
     }
+
+    fn automatic_local_reading(&self, source: Source, now: i64) -> bool {
+        source == Source::Automatic && providers::prefers_local(&self.id)
+            && !self.from_browser && self.updated_at.is_some() && self.error.is_none()
+            && !self.reading_is_stale(now)
+    }
 }
 
 static STATE: Mutex<Vec<Status>> = Mutex::new(Vec::new());
@@ -829,7 +835,9 @@ fn fetch_usage(browser_only: bool) {
         for (id, source, result, sync_error) in results {
             if !current.enabled(id) || current.provider(id).source != source { continue; }
             let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
-            changed |= apply_usage(status, source, browser_only, result, timefmt::now());
+            let now = timefmt::now();
+            changed |= apply_usage(status, source, browser_only, result, now);
+            let sync_error = if status.automatic_local_reading(source, now) { None } else { sync_error };
             changed |= status.sync_error != sync_error;
             status.sync_error = sync_error;
         }
@@ -849,10 +857,7 @@ fn apply_usage(
 ) -> bool {
     match result {
         Ok(usage) => {
-            if browser_only && status.id == "codex" && source == Source::Automatic
-                && !status.from_browser && status.updated_at.is_some() && status.error.is_none()
-                && !status.reading_is_stale(now)
-            {
+            if browser_only && status.automatic_local_reading(source, now) {
                 return false;
             }
             let from_browser = usage.sampled_at.is_some() && source != Source::File;
@@ -1095,6 +1100,23 @@ mod refresh_tests {
         assert!(!apply_usage(&mut status, Source::Automatic, true, Ok(outdated), 10_001));
         assert_eq!(status.updated_at, Some(10_000));
         assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn newer_chrome_updates_wait_for_a_local_failure_in_automatic() {
+        for id in ["claude", "codex"] {
+            let mut status = loading(id);
+            let local = Usage::new(None, vec![Limit::percent("Weekly", 25.0, None)]);
+            let browser = || Usage {
+                plan: None, limits: vec![Limit::percent("Weekly", 90.0, None)], sampled_at: Some(10_001),
+            };
+            assert!(apply_usage(&mut status, Source::Automatic, false, Ok(local), 10_000));
+            assert!(!apply_usage(&mut status, Source::Automatic, true, Ok(browser()), 10_001));
+            assert!(!status.from_browser);
+            assert!(apply_usage(&mut status, Source::Automatic, false, Err("Offline".into()), 10_001));
+            assert!(apply_usage(&mut status, Source::Automatic, true, Ok(browser()), 10_001));
+            assert!(status.from_browser);
+        }
     }
 
     #[test]
