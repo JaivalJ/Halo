@@ -228,13 +228,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn webview_source_round_trips_for_perplexity_only() {
-        let prefs = Preferences::parse(json!({"visible": ["perplexity", "grok"], "providers": {
-            "perplexity": {"source": "webview"}, "grok": {"source": "webview"},
-        }}), Value::Null);
-        assert_eq!(prefs.provider("perplexity").source, Source::Webview);
-        assert_eq!(prefs.provider("grok").source, Source::Automatic);
-        assert!(!allows_browser("perplexity", &prefs));
+    fn webview_source_round_trips_for_supported_providers() {
+        let supported = ["perplexity", "grok", "le-chat", "cursor"];
+        let ids = supported.into_iter().chain(["claude", "kimi"]).collect::<Vec<_>>();
+        let providers: serde_json::Map<_, _> = ids.iter()
+            .map(|id| (id.to_string(), json!({"source": "webview"}))).collect();
+        let prefs = Preferences::parse(json!({"visible": ids, "providers": providers}), Value::Null);
+        for id in supported {
+            assert_eq!(prefs.provider(id).source, Source::Webview);
+            assert!(!allows_browser(id, &prefs));
+        }
+        assert_eq!(prefs.provider("claude").source, Source::Automatic);
+        assert_eq!(prefs.provider("kimi").source, Source::Automatic);
         assert!(Preferences::parse(prefs.to_json(), Value::Null) == prefs);
     }
 

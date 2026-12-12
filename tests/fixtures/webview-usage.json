@@ -1,0 +1,38 @@
+{
+  "grok": {
+    "host": "grok.com",
+    "responses": {
+      "/api/auth/session": { "userId": "fixture-only" },
+      "/rest/usage/free-usage-gates": { "chat": { "allowance": 5, "remaining": 2 }, "build": { "allowance": 0, "remaining": 0 } }
+    },
+    "quota": { "limits": [{ "label": "Chat", "remaining": 2, "max": 5 }] }
+  },
+  "le-chat": {
+    "host": "chat.mistral.ai",
+    "responses": {
+      "/api/trpc/user.limits": { "json": [2, 0, [[{ "message_send": { "remainingPoints": 5, "points": 5 } }]]] }
+    },
+    "quota": { "limits": [{ "label": "Messages", "remaining": 5, "max": 5 }] }
+  },
+  "cursor": {
+    "host": "cursor.com",
+    "responses": {
+      "/api/dashboard/get-current-period-usage": {
+        "billingCycleEnd": "2026-12-13T02:22:27Z",
+        "planUsage": { "totalPercentUsed": 12, "autoPercentUsed": 7, "apiPercentUsed": 0 }
+      }
+    },
+    "quota": { "limits": [
+      { "label": "Included usage", "used_percent": 12, "resets_at": 1797128547 },
+      { "label": "Cursor models", "used_percent": 7, "resets_at": 1797128547 },
+      { "label": "Other models", "used_percent": 0, "resets_at": 1797128547 }
+    ] }
+  },
+  "cursor-summary": {
+    "host": "www.cursor.com",
+    "responses": {
+      "/api/usage-summary": { "membershipType": "pro", "individualUsage": { "plan": { "totalPercentUsed": 22 } } }
+    },
+    "quota": { "plan": "pro", "limits": [{ "label": "Included usage", "used_percent": 22, "resets_at": null }] }
+  }
+}

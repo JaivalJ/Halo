@@ -223,11 +223,11 @@ impl Browser {
             settings.SetIsPasswordAutosaveEnabled(false)?;
             settings.SetIsGeneralAutofillEnabled(false)?;
         }
-        let events = Events::install(&view, site)?;
+        let events = Events::install(&view, *site, visible)?;
         self.controller.SetIsVisible(visible)?;
         let url = wide(&format!("{}/", site.origin));
         view.Navigate(PCWSTR(url.as_ptr()))?;
-        let source = wide(site.probe);
+        let source = wide(&format!("{}({})", include_str!("probe.js"), site.probe));
         let mut next_probe = Instant::now();
         let mut last_bounds = None;
         loop {
@@ -253,7 +253,7 @@ impl Browser {
                 if !success && !visible { return Ok(Outcome::Failure("unreadable", "request_failed")); }
                 next_probe = Instant::now();
             }
-            if Instant::now() >= next_probe && in_origin(&read_string(|uri| view.Source(uri))?, site.origin) {
+            if Instant::now() >= next_probe && usage_origin(&read_string(|uri| view.Source(uri))?, site) {
                 next_probe = Instant::now() + Duration::from_secs(5);
                 view.ExecuteScript(PCWSTR(source.as_ptr()), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
             }
@@ -270,20 +270,24 @@ struct Events {
 }
 
 impl Events {
-    unsafe fn install(view: &ICoreWebView2, site: &Site) -> windows::core::Result<Self> {
+    unsafe fn install(view: &ICoreWebView2, site: Site, visible: bool) -> windows::core::Result<Self> {
         let result = Self {
             google: Rc::default(), popup: Rc::default(), reading: Rc::default(), loaded: Rc::default(),
         };
-        let origin = site.origin;
         let google = result.google.clone();
+        let reading = result.reading.clone();
         let mut token = EventRegistrationToken::default();
         view.add_NavigationStarting(&NavigationStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
                 let uri = read_string(|uri| args.Uri(uri))?;
-                let blocked = !in_origin(&uri, origin);
+                let signin = site.signin_origins.iter().any(|origin| in_origin(&uri, origin));
+                let blocked = !(usage_origin(&uri, &site) || visible && signin);
                 if blocked {
                     args.SetCancel(true)?;
                     if in_origin(&uri, "https://accounts.google.com") { google.set(true); }
+                    if !visible && signin {
+                        reading.replace(Some(Outcome::Failure("signed_out", "authentication")));
+                    }
                 }
             }
             Ok(())
@@ -306,7 +310,8 @@ impl Events {
                 args.SetHandled(true)?;
                 if in_origin(&uri, "https://accounts.google.com") {
                     google.set(true);
-                } else if in_origin(&uri, origin) {
+                } else if visible && (usage_origin(&uri, &site)
+                    || site.signin_origins.iter().any(|origin| in_origin(&uri, origin))) {
                     popup.replace(Some(uri));
                 }
             }
@@ -316,7 +321,7 @@ impl Events {
         let decode = site.decode;
         view.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
-                if in_origin(&read_string(|uri| args.Source(uri))?, origin) {
+                if usage_origin(&read_string(|uri| args.Source(uri))?, &site) {
                     let data = read_string(|value| args.WebMessageAsJson(value))?;
                     if let Ok(data) = serde_json::from_str::<Value>(&data) {
                         let outcome = if let Some(quota) = data.get("quota") {
@@ -356,5 +361,9 @@ fn read_string(read: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> wi
 }
 
 fn in_origin(uri: &str, origin: &str) -> bool {
-    uri == origin || uri.strip_prefix(origin).is_some_and(|suffix| suffix.starts_with('/'))
+    uri == origin || uri.strip_prefix(origin).is_some_and(|suffix| suffix.starts_with(['/', '?', '#']))
+}
+
+fn usage_origin(uri: &str, site: &Site) -> bool {
+    in_origin(uri, site.origin) || site.alternate_origin.is_some_and(|origin| in_origin(uri, origin))
 }

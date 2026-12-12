@@ -439,7 +439,7 @@ fn uninstall_current(window: Option<HWND>) -> io::Result<()> {
     };
     if !confirm("Uninstall Halo? This removes Halo from this PC.") { return Ok(()); }
     let purge = confirm("Also delete Halo settings, saved readings, API keys, and Halo sign-in sessions?");
-    let _webview = crate::webview::SessionLock::acquire().map_err(|error| {
+    let _webview = crate::webview::SessionLock::acquire_all().map_err(|error| {
         if error.kind() == io::ErrorKind::WouldBlock {
             io::Error::other("Close the Halo sign-in window or wait for the usage check, then try again.")
         } else { error }

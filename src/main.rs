@@ -177,7 +177,9 @@ fn main() {
         }
         Some("--http-get") => { http::run_worker(); return; }
         Some("--webview-signin") => {
-            if let Some(id) = args.next() { webview::signin(&id); }
+            if let Some(id) = args.next() {
+                std::process::exit(webview::signin(&id, args.next().as_deref() == Some("--settings")));
+            }
             return;
         }
         Some("--webview-poll") => {

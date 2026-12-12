@@ -20,7 +20,8 @@ const updateFile = path.join(halo, "update-check.json");
 const codexHome = path.join(appdata, "codex");
 const claudeHome = path.join(appdata, "claude");
 const env = {
-  ...process.env, APPDATA: appdata, HALO_NO_INSTALL_PROMPT: "1", CODEX_HOME: codexHome,
+  ...process.env, APPDATA: appdata, LOCALAPPDATA: path.join(appdata, "local"),
+  HALO_NO_INSTALL_PROMPT: "1", CODEX_HOME: codexHome,
   CLAUDE_CONFIG_DIR: claudeHome, DEEPSEEK_API_KEY: "",
 };
 let processHandle;
@@ -105,6 +106,15 @@ async function testServer() {
     claude: { available: false, kind: "claude-code", detected_app: null },
     codex: { available: false, kind: "codex", detected_app: null },
   });
+  const embeddedIds = ["cursor", "grok", "le-chat", "perplexity"];
+  assert.deepEqual(Object.keys(fresh.setup.webview).sort(), embeddedIds);
+  assert.deepEqual(fresh.catalog.filter(app => app.sources.includes("webview")).map(app => app.id).sort(), embeddedIds);
+  for (const id of embeddedIds) {
+    assert.equal(fresh.setup.webview[id].session_present, false);
+    assert.equal(fresh.setup.webview[id].sampled_at, null);
+    assert.deepEqual(await (await post("api/webview-signin", { id })).json(), { opened: false });
+  }
+  assert.equal((await post("api/webview-signin", { id: "claude" })).status, 400);
   assert.deepEqual(fresh.preferences.visible, defaults);
   assert.equal(fresh.preferences.alerts, "90");
   assert.equal(fresh.preferences.check_for_updates, false);
@@ -268,6 +278,156 @@ async function testServer() {
     fs.unlinkSync(path.join(halo, file));
   }
   console.log("Packaged Settings server, brand sheet, setup handshake, updates, conflicts, and migration passed.");
+}
+
+async function testInsideHalo(context) {
+  const desktop = await context.newPage();
+  for (const endpoint of ["state", "setup"]) {
+    await desktop.route("**/api/" + endpoint, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const setup = endpoint === "state" ? data.setup : data;
+      if (endpoint === "state") {
+        data.first_run = true;
+        data.preferences.visible = ["claude", "codex"];
+        data.preferences.providers = {};
+      }
+      setup.local_signins.claude = { available: true, kind: "claude-code", detected_app: "Claude Code" };
+      setup.local_signins.codex = { available: true, kind: "codex", detected_app: "Codex desktop" };
+      setup.preview.browser.claude = { current: true, sampled_at: Math.floor(Date.now() / 1000), limits: [] };
+      setup.readings.claude.sampled_at = setup.preview.browser.claude.sampled_at;
+      await route.fulfill({ response, json: data });
+    });
+  }
+  await desktop.goto(base.href);
+  const rail = desktop.locator("#itinerary");
+  const chromeLeg = rail.getByRole("button", { name: /Chrome extension$/ });
+  await chromeLeg.getByText(/Not needed/).waitFor();
+  for (const [id, name] of [["claude", "Claude Code"], ["codex", "Codex"]]) {
+    await desktop.locator('#setup-app-list [data-app="' + id + '"]').click();
+    await desktop.locator("#pass-status").getByText("Found your " + name + " sign-in on this PC. No browser needed.").waitFor();
+    await desktop.locator("#pass-stamp").getByText("Connected", { exact: true }).waitFor();
+    assert.equal(await desktop.locator("#open-usage-chrome").isVisible(), false);
+  }
+  await desktop.close();
+
+  const page = await context.newPage();
+  const exceptions = [];
+  page.on("pageerror", error => exceptions.push(error.message));
+  let ticket = 0;
+  let phase = "none";
+  let checkBusy = true;
+  let writes = 0;
+  let concurrentTopmost;
+  const id = "perplexity";
+  const baseline = (await get("api/state")).preferences;
+  for (const endpoint of ["state", "setup"]) {
+    await page.route("**/api/" + endpoint, async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const setup = endpoint === "state" ? data.setup : data;
+      if (endpoint === "state") data.first_run = true;
+      setup.chrome_version = null;
+      setup.readings[id].sampled_at = null;
+      const entry = setup.webview[id];
+      entry.session_present = phase === "connected";
+      if (entry.session_present) entry.sampled_at = Math.floor(Date.now() / 1000);
+      if (ticket) entry.signin = { ticket: String(ticket), status: phase };
+      await route.fulfill({ response, json: data });
+    });
+  }
+  await page.route("**/api/webview-signin", async route => {
+    assert.deepEqual(route.request().postDataJSON(), { id });
+    phase = "pending";
+    await route.fulfill({ json: { opened: true, ticket: String(++ticket) } });
+  });
+  await page.route("**/api/check-usage", async route => {
+    assert.deepEqual(route.request().postDataJSON(), { id, source: "webview" });
+    if (checkBusy) {
+      await route.fulfill({ status: 409, json: { error: "Wait for the usage check, then try again." } });
+      return;
+    }
+    const data = await get("api/setup");
+    data.webview[id].session_present = true;
+    data.webview[id].sampled_at = Math.floor(Date.now() / 1000);
+    await route.fulfill({ json: data });
+  });
+  await page.route("**/api/webview-signout", async route => {
+    assert.equal(route.request().postDataJSON().id, id);
+    phase = "signed_out";
+    await route.fulfill({ json: await get("api/setup") });
+  });
+  await page.route("**/api/preferences", async route => {
+    writes++;
+    if (writes === 1) {
+      const current = await get("api/state");
+      concurrentTopmost = !current.preferences.topmost;
+      const result = await post("api/preferences", {
+        revision: current.revision, preferences: { ...current.preferences, topmost: concurrentTopmost },
+      });
+      assert.equal(result.status, 200);
+    }
+    const response = await route.fetch();
+    assert.equal(response.status(), writes === 1 ? 409 : 200);
+    await route.fulfill({ response });
+  });
+
+  await page.goto(base.href);
+  await page.getByRole("button", { name: "Add another app" }).click();
+  await page.locator("#setup-app").selectOption(id);
+  const stamp = page.locator("#pass-stamp");
+  const stub = page.locator("#pass-status");
+  const signIn = page.getByRole("button", { name: "Sign in inside Halo", exact: true });
+  await page.getByRole("heading", { name: "Sign in inside Halo", exact: true }).waitFor();
+  await page.getByText(/Google sign-in isn't available in this window/).waitFor();
+  await page.getByRole("button", { name: "Use Chrome instead" }).click();
+  await page.getByRole("heading", { name: "Use Chrome", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Sign in inside Halo instead" }).click();
+  await signIn.click();
+  await stamp.getByText("Waiting", { exact: true }).waitFor();
+  assert.deepEqual((await get("api/state")).preferences, baseline);
+  phase = "cancelled";
+  await stub.getByText("Sign-in cancelled.", { exact: true }).waitFor();
+  assert.deepEqual((await get("api/state")).preferences, baseline);
+  assert.equal(writes, 0);
+
+  await signIn.click();
+  await stamp.getByText("Waiting", { exact: true }).waitFor();
+  phase = "runtime_missing";
+  await stamp.getByText("Needs attention", { exact: true }).waitFor();
+  assert.match(await page.getByRole("link", { name: "Get the Microsoft Edge WebView2 Runtime" }).getAttribute("href"),
+    /^https:\/\/developer\.microsoft\.com\//);
+  assert.equal(writes, 0);
+
+  await signIn.click();
+  await stamp.getByText("Waiting", { exact: true }).waitFor();
+  phase = "connected";
+  await page.locator('#setup-app-list [data-app="perplexity"]').waitFor();
+  await stamp.getByText("Connected", { exact: true }).waitFor();
+  const connected = (await get("api/state")).preferences;
+  assert.ok(connected.visible.includes(id));
+  assert.equal(connected.providers[id].source, "automatic");
+  assert.equal(connected.topmost, concurrentTopmost);
+  assert.equal(writes, 2);
+
+  const check = page.getByRole("button", { name: "Check usage", exact: true });
+  await check.click();
+  await page.getByText("Wait for the usage check, then try again.", { exact: true }).waitFor();
+  checkBusy = false;
+  await check.click();
+  await page.getByText("Checking usage inside Halo…", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Options for Perplexity" }).click();
+  await page.getByLabel("Usage source", { exact: true }).selectOption("webview");
+  await page.getByRole("button", { name: "Close options" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByText("Saved to Halo", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByText("Signed out inside Halo.", { exact: true }).waitFor();
+  await stamp.getByText("Not connected", { exact: true }).waitFor();
+  assert.equal((await get("api/state")).preferences.providers[id].source, "webview");
+  assert.deepEqual(exceptions, []);
+  await page.close();
+  console.log("Desktop and WebView2 Settings walkthroughs passed with stubbed sign-ins.");
 }
 
 async function testBrowser(modulePath) {
@@ -967,6 +1127,7 @@ async function testBrowser(modulePath) {
     assert.equal(await welcome.getAttribute("hidden"), "");
     await nav("Widget");
     await page.getByText(/Your widget is empty/).waitFor();
+    await testInsideHalo(context);
     await stop();
     await nav("Set up");
     const closed = page.getByRole("alert");

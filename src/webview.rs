@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Child;
 use std::ptr::null;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -15,24 +16,34 @@ use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForS
 pub const RUNTIME_DOWNLOAD: &str = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download";
 pub const GOOGLE_SIGNIN: &str = "Google sign-in isn't available in this window. Sign in with email, or use the Chrome extension instead.";
 
+#[derive(Clone, Copy)]
 struct Site {
     id: &'static str,
     name: &'static str,
     origin: &'static str,
+    alternate_origin: Option<&'static str>,
+    signin_origins: &'static [&'static str],
     probe: &'static str,
     decode: fn(&Value) -> Option<Value>,
 }
 
-const PERPLEXITY: Site = Site {
-    id: "perplexity",
-    name: "Perplexity",
-    origin: "https://www.perplexity.ai",
-    probe: include_str!("webview/perplexity.js"),
-    decode: perplexity,
-};
+const SITES: &[Site] = &[
+    Site { id: "perplexity", name: "Perplexity", origin: "https://www.perplexity.ai",
+        alternate_origin: None, signin_origins: &[], probe: include_str!("webview/perplexity.js"), decode: perplexity },
+    Site { id: "grok", name: "Grok", origin: "https://grok.com",
+        alternate_origin: None, signin_origins: &["https://accounts.x.ai", "https://auth.x.ai",
+            "https://accounts.spacexsi.com", "https://auth.grok.com"],
+        probe: include_str!("webview/grok.js"), decode: providers::cached::snapshot },
+    Site { id: "le-chat", name: "Mistral Le Chat", origin: "https://chat.mistral.ai",
+        alternate_origin: None, signin_origins: &["https://auth.mistral.ai", "https://v2.auth.mistral.ai"],
+        probe: include_str!("webview/le-chat.js"), decode: providers::cached::snapshot },
+    Site { id: "cursor", name: "Cursor", origin: "https://cursor.com",
+        alternate_origin: Some("https://www.cursor.com"), signin_origins: &["https://authenticator.cursor.sh"],
+        probe: include_str!("webview/cursor.js"), decode: providers::cached::snapshot },
+];
 
 fn site(id: &str) -> Option<&'static Site> {
-    (id == PERPLEXITY.id).then_some(&PERPLEXITY)
+    SITES.iter().find(|site| site.id == id)
 }
 
 pub fn supports(id: &str) -> bool { site(id).is_some() }
@@ -83,34 +94,44 @@ pub fn sync_error(data: &Value) -> Option<sync_status::Error> {
 }
 
 pub fn setup() -> Value {
-    let id = PERPLEXITY.id;
-    let data = reading(id);
-    let mut result = serde_json::Map::new();
-    result.insert(id.into(), json!({
-        "session_present": session_present(id),
-        "sampled_at": providers::cached::web_sample(&data).and_then(|sample| sample.sampled_at),
-        "sync_error": data["sync_error"]["error"],
-        "runtime_download_url": RUNTIME_DOWNLOAD,
-        "google_signin_message": GOOGLE_SIGNIN,
-    }));
-    Value::Object(result)
+    Value::Object(SITES.iter().map(|site| {
+        let id = site.id;
+        let data = reading(id);
+        (id.into(), json!({
+            "session_present": session_present(id),
+            "sampled_at": providers::cached::web_sample(&data).and_then(|sample| sample.sampled_at),
+            "sync_error": data["sync_error"]["error"],
+            "runtime_download_url": RUNTIME_DOWNLOAD,
+            "google_signin_message": GOOGLE_SIGNIN,
+        }))
+    }).collect())
 }
 
-pub fn launch_signin(id: &str) -> io::Result<()> {
-    launch::worker("--webview-signin")?.arg(id).spawn().map(drop)
+pub fn launch_signin(id: &str) -> io::Result<Child> {
+    drop(SessionLock::acquire(id)?);
+    launch::worker("--webview-signin")?.args([id, "--settings"]).spawn()
 }
 
 pub fn launch_poll(id: &str) -> io::Result<()> {
     launch::worker("--webview-poll")?.args([id, "--scheduled"]).spawn().map(drop)
 }
 
+pub fn check_usage(id: &str) -> io::Result<()> {
+    drop(SessionLock::acquire(id)?);
+    launch::worker("--webview-poll")?.arg(id).spawn().map(drop)
+}
+
 // Serialize sign-in, polling, and sign-out so a worker cannot repopulate a deleted session.
 pub(crate) struct SessionLock(HANDLE);
 
 impl SessionLock {
-    pub(crate) fn acquire() -> io::Result<Self> {
+    pub(crate) fn acquire_all() -> io::Result<Vec<Self>> {
+        SITES.iter().map(|site| Self::acquire(site.id)).collect()
+    }
+
+    fn acquire(id: &str) -> io::Result<Self> {
         unsafe {
-            let handle = CreateMutexW(null(), 0, crate::wide("Local\\Halo.WebView2").as_ptr());
+            let handle = CreateMutexW(null(), 0, crate::wide(&format!("Local\\Halo.WebView2.{id}")).as_ptr());
             if handle.is_null() { return Err(io::Error::last_os_error()); }
             match WaitForSingleObject(handle, 0) {
                 WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(handle)),
@@ -137,16 +158,37 @@ fn delete_folder(path: &Path) -> io::Result<()> {
 }
 
 pub fn sign_out(id: &str) -> io::Result<()> {
-    let _lock = SessionLock::acquire()?;
+    let _lock = SessionLock::acquire(id)?;
     delete_folder(&provider_folder(id)?)?;
     native_host::notify_usage_changed();
     Ok(())
 }
 
-pub fn signin(id: &str) {
-    let Some(site) = site(id) else { return };
+#[repr(i32)]
+enum SigninResult {
+    Connected = 0,
+    Cancelled = 1,
+    MissingRuntime = 2,
+    MissingLoader = 3,
+    Busy = 4,
+    Failed = 5,
+}
+
+pub fn signin_status(code: Option<i32>) -> &'static str {
+    match code {
+        Some(0) => "connected",
+        Some(1) => "cancelled",
+        Some(2) => "runtime_missing",
+        Some(3) => "loader_missing",
+        Some(4) => "busy",
+        _ => "failed",
+    }
+}
+
+pub fn signin(id: &str, from_settings: bool) -> i32 {
+    let Some(site) = site(id) else { return SigninResult::Failed as i32 };
     let result = (|| {
-        let _lock = SessionLock::acquire()?;
+        let _lock = SessionLock::acquire(id)?;
         let folder = provider_folder(id)?;
         let active = active_profile(&folder);
         let name = if active == Some("session-a") { "session-b" } else { "session-a" };
@@ -156,29 +198,38 @@ pub fn signin(id: &str) {
         if let window::Outcome::Reading(reading) = outcome {
             let save = snapshot::write(&candidate.join(format!("web-{id}.json")), &reading)
                 .and_then(|()| snapshot::write(&folder.join("session.json"), &json!({"profile": name})));
-            if save.is_ok() {
-                if let Some(previous) = active { let _ = delete_folder(&folder.join(previous)); }
-                native_host::notify_usage_changed();
-                return save.map(|()| true);
+            if let Err(error) = save {
+                clean_candidate(&candidate)?;
+                return Err(error);
             }
-            clean_candidate(&candidate)?;
-            return save.map(|()| false);
+            if let Some(previous) = active { let _ = delete_folder(&folder.join(previous)); }
+            native_host::notify_usage_changed();
+            return Ok(SigninResult::Connected);
         }
         clean_candidate(&candidate)?;
-        match outcome {
-            window::Outcome::MissingRuntime => window::runtime_help(),
-            window::Outcome::MissingLoader => launch::message("Halo could not load WebView2Loader.dll. Place the SDK loader beside Halo.exe and try again."),
-            window::Outcome::Failure(_, _) => launch::message("Halo could not open or read the Perplexity sign-in page. Try again from Halo Settings."),
-            _ => (),
-        }
-        Ok(false)
+        Ok(match outcome {
+            window::Outcome::MissingRuntime => SigninResult::MissingRuntime,
+            window::Outcome::MissingLoader => SigninResult::MissingLoader,
+            window::Outcome::Cancelled => SigninResult::Cancelled,
+            _ => SigninResult::Failed,
+        })
     })();
-    match result {
-        Ok(true) => launch::message("Signed in to Perplexity. Halo can now read your usage."),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => launch::message("Halo is already using its sign-in session. Close the sign-in window or wait for the usage check, then try again."),
-        Err(_) => launch::message("Halo could not update its Perplexity sign-in data."),
-        Ok(false) => (),
+    let result = match result {
+        Ok(result) => result,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => SigninResult::Busy,
+        Err(_) => SigninResult::Failed,
+    };
+    if !from_settings {
+        match result {
+            SigninResult::Connected => launch::message(&format!("Signed in to {}. Halo can now read your usage.", site.name)),
+            SigninResult::MissingRuntime => window::runtime_help(),
+            SigninResult::MissingLoader => launch::message("Halo could not load WebView2Loader.dll. Place the SDK loader beside Halo.exe and try again."),
+            SigninResult::Busy => launch::message("Halo is already using this sign-in. Close the sign-in window or wait for the usage check, then try again."),
+            SigninResult::Failed => launch::message(&format!("Halo could not read the {} sign-in. Try again from Halo Settings.", site.name)),
+            SigninResult::Cancelled => (),
+        }
     }
+    result as i32
 }
 
 fn clean_candidate(path: &Path) -> io::Result<()> {
@@ -193,7 +244,8 @@ fn clean_candidate(path: &Path) -> io::Result<()> {
 }
 
 pub fn poll(id: &str, scheduled: bool) {
-    let (Some(site), Ok(_lock), Ok(folder)) = (site(id), SessionLock::acquire(), provider_folder(id)) else { return };
+    let Some(site) = site(id) else { return };
+    let (Ok(_lock), Ok(folder)) = (SessionLock::acquire(id), provider_folder(id)) else { return };
     if scheduled {
         let prefs = crate::preferences::Preferences::load();
         if !prefs.enabled(id) || crate::preferences::effective_source(id, prefs.provider(id).source) != crate::preferences::Source::Webview {
@@ -249,6 +301,28 @@ mod tests {
         let sample = perplexity(&fixture["response"]).unwrap();
         let expected = providers::cached::snapshot(&json!({"limits": fixture["limits"]})).unwrap();
         assert_eq!(sample["limits"], expected["limits"]);
+    }
+
+    #[test]
+    fn decodes_shared_grok_mistral_and_cursor_fixtures() {
+        let fixtures: Value = serde_json::from_str(include_str!("../tests/fixtures/webview-usage.json")).unwrap();
+        for (id, key) in [("grok", "grok"), ("le-chat", "le-chat"), ("cursor", "cursor"), ("cursor", "cursor-summary")] {
+            let site = site(id).unwrap();
+            let quota = &fixtures[key]["quota"];
+            let data = (site.decode)(quota).unwrap();
+            let sample = providers::cached::web_sample(&data).unwrap();
+            assert_eq!(sample.plan.as_deref(), quota["plan"].as_str(), "{key}");
+            let limits = quota["limits"].as_array().unwrap();
+            assert_eq!(sample.limits.len(), limits.len(), "{key}");
+            for (limit, expected) in data["limits"].as_array().unwrap().iter().zip(limits) {
+                assert_eq!(limit["label"], expected["label"], "{key}");
+                assert_eq!(limit["resets_at"], expected["resets_at"], "{key}");
+                assert_eq!(limit["remaining"], expected["remaining"], "{key}");
+                for field in ["max", "used_percent"] {
+                    assert_eq!(limit[field].as_f64(), expected[field].as_f64(), "{key}.{field}");
+                }
+            }
+        }
     }
 
     #[test]
