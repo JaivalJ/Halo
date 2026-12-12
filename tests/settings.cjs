@@ -669,23 +669,31 @@ async function testBrowser(modulePath) {
     await libraryRow("Claude").getByText("Chrome or terminal sign-in", { exact: true }).waitFor();
     await miniStamp(libraryRow("Claude"), "Waiting").waitFor();
     await libraryRow("ChatGPT / Codex").getByText("Chrome or terminal sign-in", { exact: true }).waitFor();
-    const logos = await page.locator("#app-list .brand-art").evaluateAll(async nodes => {
-      const sheet = new Image();
-      sheet.src = new URL("brands.png", location.href).href;
-      await sheet.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = 32;
-      canvas.height = 32;
-      const context = canvas.getContext("2d");
-      return nodes.map(node => {
-        context.clearRect(0, 0, 32, 32);
-        const index = -Number(node.style.getPropertyValue("--brand-index"));
-        context.drawImage(sheet, index * 32, 0, 32, 32, 0, 0, 32, 32);
-        const art = context.getImageData(0, 0, 32, 32).data;
-        return getComputedStyle(node).backgroundImage.includes("brands.png") &&
-          art.some((channel, offset) => offset % 4 === 3 && channel > 125);
+    // The list can re-render while the sheet decodes, so read styles first and retry until it settles.
+    let logos = [];
+    for (let attempt = 0; attempt < 20; attempt++) {
+      logos = await page.locator("#app-list .brand-art").evaluateAll(async nodes => {
+        const styled = nodes.map(node => ({
+          sheet: getComputedStyle(node).backgroundImage.includes("brands.png"),
+          index: -Number(node.style.getPropertyValue("--brand-index")),
+        }));
+        const sheet = new Image();
+        sheet.src = new URL("brands.png", location.href).href;
+        await sheet.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = 32;
+        canvas.height = 32;
+        const context = canvas.getContext("2d");
+        return styled.map(({ sheet: hasSheet, index }) => {
+          context.clearRect(0, 0, 32, 32);
+          context.drawImage(sheet, index * 32, 0, 32, 32, 0, 0, 32, 32);
+          const art = context.getImageData(0, 0, 32, 32).data;
+          return hasSheet && art.some((channel, offset) => offset % 4 === 3 && channel > 125);
+        });
       });
-    });
+      if (logos.length === 51 && logos.every(Boolean)) break;
+      await page.waitForTimeout(250);
+    }
     assert.deepEqual(logos, Array(51).fill(true));
     await page.getByRole("link", { name: "Connect ChatGPT / Codex", exact: true }).click();
     assert.equal(await picker.inputValue(), "codex");
