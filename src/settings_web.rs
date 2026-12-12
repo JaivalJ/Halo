@@ -20,7 +20,11 @@ const MAX_HEADER: u64 = 8 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 const IDLE: Duration = Duration::from_secs(120);
 const TIMEOUT: Duration = Duration::from_secs(2);
+const REOPEN_SETTINGS: u8 = 1;
+const UPDATE_LOCAL_SAMPLES: u8 = 2;
+pub const LOCAL_SAMPLE_APPS: [&str; 2] = ["claude", "codex"];
 static OPEN: Mutex<Option<Child>> = Mutex::new(None);
+static LOCAL_SAMPLE_TIMES: Mutex<[i64; 2]> = Mutex::new([0, 0]);
 static SIGNINS: LazyLock<Mutex<HashMap<String, SigninAttempt>>> = LazyLock::new(Default::default);
 
 struct SigninAttempt {
@@ -31,12 +35,33 @@ struct SigninAttempt {
 pub fn open() -> io::Result<()> {
     let mut open = OPEN.lock().unwrap();
     if let Some(child) = open.as_mut() {
-        if child.try_wait()?.is_none() && child.stdin.as_mut().is_some_and(|pipe| pipe.write_all(&[1]).is_ok()) {
+        if child.try_wait()?.is_none() && child.stdin.as_mut().is_some_and(|pipe| pipe.write_all(&[REOPEN_SETTINGS]).is_ok()) {
             return Ok(());
         }
     }
-    *open = Some(crate::launch::worker("--settings-host")?.stdin(Stdio::piped()).spawn()?);
+    let mut child = crate::launch::worker("--settings-host")?.stdin(Stdio::piped()).spawn()?;
+    if let Some(pipe) = child.stdin.as_mut() {
+        send_local_samples(pipe, *LOCAL_SAMPLE_TIMES.lock().unwrap())?;
+    }
+    *open = Some(child);
     Ok(())
+}
+
+fn send_local_samples(pipe: &mut impl Write, [claude, codex]: [i64; 2]) -> io::Result<()> {
+    let mut frame = [UPDATE_LOCAL_SAMPLES; 17];
+    frame[1..9].copy_from_slice(&claude.to_le_bytes());
+    frame[9..].copy_from_slice(&codex.to_le_bytes());
+    pipe.write_all(&frame)
+}
+
+pub fn publish_local_samples(samples: [i64; 2]) {
+    let mut open = OPEN.lock().unwrap();
+    let mut latest = LOCAL_SAMPLE_TIMES.lock().unwrap();
+    if *latest == samples { return; }
+    *latest = samples;
+    if let Some(pipe) = open.as_mut().and_then(|child| child.stdin.as_mut()) {
+        let _ = send_local_samples(pipe, samples);
+    }
 }
 
 pub fn close() {
@@ -67,14 +92,21 @@ pub fn run(print_url: bool) -> io::Result<()> {
     } else {
         crate::launch::settings_url(&url)?;
     }
-    // Reopen the address on later clicks. The pipe closes if the widget exits.
+    // Reopen the address on later clicks and receive local reading times from the widget.
     std::thread::Builder::new().name("halo-settings-control".into()).stack_size(128 * 1024)
         .spawn(move || {
             let mut input = io::stdin().lock();
             let mut command = [0];
             while input.read_exact(&mut command).is_ok() {
-                if command[0] == 1 && !print_url {
-                    let _ = crate::launch::settings_url(&url);
+                match command[0] {
+                    REOPEN_SETTINGS if !print_url => { let _ = crate::launch::settings_url(&url); }
+                    UPDATE_LOCAL_SAMPLES => {
+                        let mut claude = [0; 8];
+                        let mut codex = [0; 8];
+                        if input.read_exact(&mut claude).and_then(|()| input.read_exact(&mut codex)).is_err() { break; }
+                        *LOCAL_SAMPLE_TIMES.lock().unwrap() = [i64::from_le_bytes(claude), i64::from_le_bytes(codex)];
+                    }
+                    _ => (),
                 }
             }
             std::process::exit(0);
@@ -292,7 +324,10 @@ fn setup_state() -> Value {
     }).collect();
     let mut cli = serde_json::Map::new();
     let mut local_signins = serde_json::Map::new();
-    for (id, kind, app) in [("claude", "claude-code", "Claude Code"), ("codex", "codex", "Codex")] {
+    let mut local_preview = serde_json::Map::new();
+    let samples = *LOCAL_SAMPLE_TIMES.lock().unwrap();
+    for (id, sampled_at) in LOCAL_SAMPLE_APPS.into_iter().zip(samples) {
+        let (kind, app) = if id == "claude" { ("claude-code", "Claude Code") } else { ("codex", "Codex") };
         let Some((command, available)) = cli_login(id) else { continue };
         let detected_app = available.then(|| {
             if id == "codex" && crate::launch::desktop_registered(providers::codex::DESKTOP_APP_ID) {
@@ -303,6 +338,9 @@ fn setup_state() -> Value {
         });
         cli.insert(id.into(), json!({"command":command, "signed_in":available}));
         local_signins.insert(id.into(), json!({"available":available, "kind":kind, "detected_app":detected_app}));
+        if available && sampled_at > 0 {
+            local_preview.insert(id.into(), json!({"sampled_at": sampled_at}));
+        }
     }
     let api: serde_json::Map<_, _> = catalog::SERVICES.iter().filter_map(|app| {
         providers::accounts::key_name(app.id)?;
@@ -344,7 +382,7 @@ fn setup_state() -> Value {
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "local_signins": local_signins, "api": api, "files": files, "update": update,
-        "preview": {"browser": browser_preview, "file": file_preview, "webview": webview_preview},
+        "preview": {"browser": browser_preview, "local": local_preview, "file": file_preview, "webview": webview_preview},
         "webview": webview,
     })
 }

@@ -282,7 +282,9 @@ async function testServer() {
 
 async function testInsideHalo(context) {
   const desktop = await context.newPage();
-  for (const endpoint of ["state", "setup"]) {
+  const localSamples = {};
+  await desktop.emulateMedia({ reducedMotion: "no-preference" });
+  for (const endpoint of ["state", "setup", "check-usage"]) {
     await desktop.route("**/api/" + endpoint, async route => {
       const response = await route.fetch();
       const data = await response.json();
@@ -296,6 +298,7 @@ async function testInsideHalo(context) {
       setup.local_signins.codex = { available: true, kind: "codex", detected_app: "Codex desktop" };
       setup.preview.browser.claude = { current: true, sampled_at: Math.floor(Date.now() / 1000), limits: [] };
       setup.readings.claude.sampled_at = setup.preview.browser.claude.sampled_at;
+      setup.preview.local = localSamples;
       await route.fulfill({ response, json: data });
     });
   }
@@ -303,11 +306,53 @@ async function testInsideHalo(context) {
   const rail = desktop.locator("#itinerary");
   const chromeLeg = rail.getByRole("button", { name: /Chrome extension$/ });
   await chromeLeg.getByText(/Not needed/).waitFor();
-  for (const [id, name] of [["claude", "Claude Code"], ["codex", "Codex"]]) {
-    await desktop.locator('#setup-app-list [data-app="' + id + '"]').click();
-    await desktop.locator("#pass-status").getByText("Found your " + name + " sign-in on this PC. No browser needed.").waitFor();
-    await desktop.locator("#pass-stamp").getByText("Connected", { exact: true }).waitFor();
+  const desktopStamp = desktop.locator("#pass-stamp");
+  const desktopStub = desktop.locator("#pass-status");
+  const localCheck = desktop.getByRole("button", { name: "Check connection", exact: true });
+  await desktopStamp.evaluate(node => {
+    window.localStampLandings = [];
+    node.addEventListener("animationstart", event => {
+      if (event.animationName === "stamp-land") {
+        const title = document.getElementById("setup-title").textContent;
+        const current = document.querySelector("#itinerary [aria-current]").querySelector(".leg-name").textContent;
+        window.localStampLandings.push({ title, current });
+      }
+    });
+  });
+  for (const [id, app, name, next] of [
+    ["claude", "Claude", "Claude Code", "Connect ChatGPT"],
+    ["codex", "ChatGPT", "Codex", "You're all set"],
+  ]) {
+    const row = desktop.locator('#setup-app-list [data-app="' + id + '"]');
+    await desktop.getByRole("heading", { name: "Connect " + app, exact: true }).waitFor();
+    await desktopStub.getByText("Found your " + name + " sign-in. Waiting for the first reading.").waitFor();
+    await desktopStamp.getByText("Waiting", { exact: true }).waitFor();
+    await row.locator(".stamp").getByText("Waiting", { exact: true }).waitFor();
+    assert.equal(await row.locator(".app-source").textContent(), "Using " + name + " sign-in");
+    assert.equal(await row.locator(".app-source").evaluate(el => getComputedStyle(el).whiteSpace), "nowrap");
     assert.equal(await desktop.locator("#open-usage-chrome").isVisible(), false);
+    localSamples[id] = { sampled_at: Math.floor(Date.now() / 1000) - 180, limits: [] };
+    await localCheck.click();
+    await desktop.getByRole("heading", { name: next, exact: true }).waitFor();
+    await row.locator(".stamp").getByText("Connected", { exact: true }).waitFor();
+    assert.equal(await row.locator(".app-source").textContent(), "Updated 3 min ago");
+  }
+  assert.deepEqual(await desktop.evaluate(() => window.localStampLandings), [
+    { title: "Claude is connected", current: "Claude" }, { title: "ChatGPT is connected", current: "ChatGPT" },
+  ]);
+  for (const [id, app, name] of [["claude", "Claude", "Claude Code"], ["codex", "ChatGPT", "Codex"]]) {
+    await desktop.locator('#setup-app-list [data-app="' + id + '"]').click();
+    await desktop.getByRole("heading", { name: app + " is connected", exact: true }).waitFor();
+    await desktopStamp.getByText("Connected", { exact: true }).waitFor();
+    assert.equal(await desktopStub.textContent(), "Updated 3 min ago");
+    await desktop.locator("#pass-fields").getByText("Your " + name + " sign-in", { exact: true }).waitFor();
+    assert.equal(await desktop.getByRole("heading", { name: "Use your " + name + " sign-in" }).isVisible(), false);
+    assert.equal(await desktop.getByRole("button", { name: "Use my " + name + " sign-in" }).isVisible(), false);
+    assert.equal(await localCheck.isVisible(), true);
+    const viewed = rail.locator('[aria-current="step"]');
+    assert.equal(await viewed.locator(".leg-name").textContent(), app);
+    assert.equal(await viewed.getAttribute("data-current"), "true");
+    assert.equal(await viewed.getAttribute("data-done"), "true");
   }
   await desktop.close();
 
@@ -316,23 +361,29 @@ async function testInsideHalo(context) {
   page.on("pageerror", error => exceptions.push(error.message));
   let ticket = 0;
   let phase = "none";
+  let syncError = null;
   let checkBusy = true;
   let writes = 0;
   let concurrentTopmost;
   const id = "perplexity";
   const baseline = (await get("api/state")).preferences;
+  function stubWebview(setup) {
+    setup.chrome_version = null;
+    setup.readings[id].sampled_at = null;
+    const entry = setup.webview[id];
+    entry.session_present = phase === "connected";
+    entry.sampled_at = entry.session_present ? Math.floor(Date.now() / 1000) : null;
+    entry.sync_error = syncError;
+    if (ticket) entry.signin = { ticket: String(ticket), status: phase };
+    return setup;
+  }
   for (const endpoint of ["state", "setup"]) {
     await page.route("**/api/" + endpoint, async route => {
       const response = await route.fetch();
       const data = await response.json();
       const setup = endpoint === "state" ? data.setup : data;
       if (endpoint === "state") data.first_run = true;
-      setup.chrome_version = null;
-      setup.readings[id].sampled_at = null;
-      const entry = setup.webview[id];
-      entry.session_present = phase === "connected";
-      if (entry.session_present) entry.sampled_at = Math.floor(Date.now() / 1000);
-      if (ticket) entry.signin = { ticket: String(ticket), status: phase };
+      stubWebview(setup);
       await route.fulfill({ response, json: data });
     });
   }
@@ -347,10 +398,7 @@ async function testInsideHalo(context) {
       await route.fulfill({ status: 409, json: { error: "Wait for the usage check, then try again." } });
       return;
     }
-    const data = await get("api/setup");
-    data.webview[id].session_present = true;
-    data.webview[id].sampled_at = Math.floor(Date.now() / 1000);
-    await route.fulfill({ json: data });
+    await route.fulfill({ json: stubWebview(await get("api/setup")) });
   });
   await page.route("**/api/webview-signout", async route => {
     assert.equal(route.request().postDataJSON().id, id);
@@ -377,9 +425,15 @@ async function testInsideHalo(context) {
   await page.locator("#setup-app").selectOption(id);
   const stamp = page.locator("#pass-stamp");
   const stub = page.locator("#pass-status");
+  const row = page.locator('#setup-app-list [data-app="perplexity"]');
   const signIn = page.getByRole("button", { name: "Sign in inside Halo", exact: true });
   await page.getByRole("heading", { name: "Sign in inside Halo", exact: true }).waitFor();
-  await page.getByText(/Google sign-in isn't available in this window/).waitFor();
+  const google = page.getByText(/Google sign-in isn't available in this window/);
+  await google.waitFor();
+  assert.deepEqual(await google.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.marginInlineStart, style.marginTop];
+  }), ["33px", "12px"]);
   await page.getByRole("button", { name: "Use Chrome instead" }).click();
   await page.getByRole("heading", { name: "Use Chrome", exact: true }).waitFor();
   await page.getByRole("button", { name: "Sign in inside Halo instead" }).click();
@@ -399,11 +453,29 @@ async function testInsideHalo(context) {
     /^https:\/\/developer\.microsoft\.com\//);
   assert.equal(writes, 0);
 
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await stamp.evaluate(node => {
+    node.addEventListener("animationstart", event => {
+      if (event.animationName === "stamp-land") window.webviewStampLanded = true;
+    });
+  });
   await signIn.click();
   await stamp.getByText("Waiting", { exact: true }).waitFor();
   phase = "connected";
-  await page.locator('#setup-app-list [data-app="perplexity"]').waitFor();
+  await row.waitFor();
+  await page.getByRole("heading", { name: "You're all set", exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.webviewStampLanded), true);
+  await row.click();
   await stamp.getByText("Connected", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Perplexity is connected", exact: true }).waitFor();
+  assert.equal(await page.locator("#setup-guidance").textContent(), "Updated just now");
+  assert.equal(await page.getByText("Sign in to Perplexity in the Halo window.").isVisible(), false);
+  assert.equal(await page.getByText("Halo adds the app to your widget when it reads your usage.").isVisible(), false);
+  assert.equal(await signIn.isVisible(), false);
+  const viewed = page.locator('#itinerary [aria-current="step"]');
+  assert.equal(await viewed.locator(".leg-name").textContent(), "Perplexity");
+  assert.equal(await viewed.getAttribute("data-done"), "true");
+  assert.equal(await viewed.getAttribute("data-current"), "true");
   const connected = (await get("api/state")).preferences;
   assert.ok(connected.visible.includes(id));
   assert.equal(connected.providers[id].source, "automatic");
@@ -416,6 +488,24 @@ async function testInsideHalo(context) {
   checkBusy = false;
   await check.click();
   await page.getByText("Checking usage inside Halo…", { exact: true }).waitFor();
+  syncError = "unreadable";
+  await check.click();
+  await stamp.getByText("Needs attention", { exact: true }).waitFor();
+  await stub.getByText("Halo couldn’t read usage. Try Check usage.", { exact: true }).waitFor();
+  assert.equal(await row.locator(".app-source").textContent(), "Couldn’t read usage");
+  assert.equal(await check.isVisible(), true);
+  syncError = "signed_out";
+  await check.click();
+  await stub.getByText("Sign in inside Halo again.", { exact: true }).waitFor();
+  await row.locator('.stamp[data-state="attention"]').getByText("Fix", { exact: true }).waitFor();
+  assert.equal(await stamp.getAttribute("data-state"), "attention");
+  assert.equal(await stamp.evaluate(el => getComputedStyle(el).borderTopColor), "rgb(214, 69, 69)");
+  assert.equal(await row.locator(".app-source").textContent(), "Signed out");
+  assert.equal(await check.isVisible(), true);
+  assert.equal(await signIn.isVisible(), true);
+  syncError = null;
+  await check.click();
+  await stamp.getByText("Connected", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Options for Perplexity" }).click();
   await page.getByLabel("Usage source", { exact: true }).selectOption("webview");
   await page.getByRole("button", { name: "Close options" }).click();
@@ -425,6 +515,16 @@ async function testInsideHalo(context) {
   await page.getByText("Signed out inside Halo.", { exact: true }).waitFor();
   await stamp.getByText("Not connected", { exact: true }).waitFor();
   assert.equal((await get("api/state")).preferences.providers[id].source, "webview");
+  for (const error of ["unreadable", "signed_out"]) {
+    syncError = error;
+    await row.click();
+    const shortStatus = error === "signed_out" ? "Signed out" : "Couldn’t read usage";
+    await row.locator(".app-source").getByText(shortStatus, { exact: true }).waitFor();
+    await stub.getByText(/Sign in inside Halo again\.$/).waitFor();
+    assert.equal(await stamp.getAttribute("data-state"), "attention");
+    assert.equal(await check.isVisible(), false);
+    assert.equal(await signIn.isVisible(), true);
+  }
   assert.deepEqual(exceptions, []);
   await page.close();
   console.log("Desktop and WebView2 Settings walkthroughs passed with stubbed sign-ins.");
@@ -501,6 +601,8 @@ async function testBrowser(modulePath) {
         }
         setup.extension_present = false;
         setup.cli.codex.signed_in = true;
+        setup.local_signins.codex.available = true;
+        setup.preview.local = { codex: { sampled_at: Math.floor(Date.now() / 1000), limits: [] } };
         setup.api["deepseek-api"] = true;
         setup.files.midjourney = true;
         await route.fulfill({ response, json: data });
@@ -618,6 +720,10 @@ async function testBrowser(modulePath) {
     await picker.selectOption("gemini");
     const warning = page.getByText("Halo extension not detected in this Chrome window.", { exact: true });
     await warning.waitFor();
+    assert.deepEqual(await warning.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.marginInlineStart, style.marginTop];
+    }), ["33px", "12px"]);
     assert.equal(await page.getByText("Waiting for the first reading from Chrome.").count(), 0);
     assert.equal(await page.locator("#app-instructions select").count(), 0);
     assert.equal(fs.existsSync(prefsFile), false);
@@ -730,7 +836,8 @@ async function testBrowser(modulePath) {
     await instructions.getByText(signedOut, { exact: true }).waitFor();
     assert.equal(await stamp.getAttribute("data-state"), "attention");
     await miniStamp(setupAppPass("gemini"), "Fix").waitFor();
-    await setupAppPass("gemini").getByText(signedOut, { exact: true }).waitFor();
+    await page.locator("#pass-status").getByText(signedOut, { exact: true }).waitFor();
+    await setupAppPass("gemini").getByText("Signed out", { exact: true }).waitFor();
     await nav("Widget");
     const updates = page.getByRole("checkbox", { name: "Check for updates", exact: true });
     assert.equal(await updates.isChecked(), false);
@@ -917,6 +1024,19 @@ async function testBrowser(modulePath) {
     await click("Use my Codex sign-in");
     await page.getByText(/Halo is tracking ChatGPT \/ Codex with your terminal sign-in/).waitFor();
     assert.ok(!(await page.locator("body").innerText()).includes("fixture-only-credential"));
+    // Feed a sample through the control pipe used by the widget without fetching live usage.
+    await stamp.getByText("Waiting", { exact: true }).waitFor();
+    assert.deepEqual((await get("api/setup")).preview.local, {});
+    const localSampledAt = Math.floor(Date.now() / 1000);
+    const localSamplesMessage = Buffer.alloc(17);
+    localSamplesMessage[0] = 2;
+    localSamplesMessage.writeBigInt64LE(BigInt(localSampledAt), 9);
+    processHandle.stdin.write(localSamplesMessage);
+    await page.waitForFunction(async sampledAt => {
+      const setup = await (await fetch("api/setup")).json();
+      return setup.preview.local.codex?.sampled_at === sampledAt;
+    }, localSampledAt);
+    await click("Check connection");
     await nav("Widget");
     await widgetRow("codex").getByText("Connected", { exact: true }).waitFor();
     await nav("Apps");

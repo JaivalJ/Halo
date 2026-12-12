@@ -856,7 +856,7 @@ fn fetch_usage(browser_only: bool) {
             else if chrome { sync_status::current(id) } else { None };
         Some((id, source, effective, result, sync_error))
     }).collect();
-    let changed = {
+    let (changed, local_samples) = {
         let current = PREFS.lock().unwrap();
         let mut st = STATE.lock().unwrap();
         let mut changed = false;
@@ -879,8 +879,16 @@ fn fetch_usage(browser_only: bool) {
             changed |= status.sync_error != sync_error;
             status.sync_error = sync_error;
         }
-        changed
+        let local_samples = settings_web::LOCAL_SAMPLE_APPS.map(|id| {
+            if !current.enabled(id) || !matches!(current.provider(id).source, Source::Automatic | Source::Local) {
+                return 0;
+            }
+            st.iter().find(|status| status.id == id && !status.from_browser && !status.from_webview)
+                .and_then(|status| status.updated_at).unwrap_or_default()
+        });
+        (changed, local_samples)
     };
+    settings_web::publish_local_samples(local_samples);
     if changed {
         unsafe { PostMessageW(pill_hwnd(), WM_APP_DATA, 0, 0) };
     }
