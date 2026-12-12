@@ -251,10 +251,20 @@ fn setup_state() -> Value {
         });
         (id.to_string(), json!({"url":url, "sampled_at":timestamp, "sync_error":error}))
     }).collect();
-    let cli: serde_json::Map<_, _> = ["claude", "codex"].into_iter().filter_map(|id| {
-        let (command, signed_in) = cli_login(id)?;
-        Some((id.into(), json!({"command":command, "signed_in":signed_in})))
-    }).collect();
+    let mut cli = serde_json::Map::new();
+    let mut local_signins = serde_json::Map::new();
+    for (id, kind, app) in [("claude", "claude-code", "Claude Code"), ("codex", "codex", "Codex")] {
+        let Some((command, available)) = cli_login(id) else { continue };
+        let detected_app = available.then(|| {
+            if id == "codex" && crate::launch::desktop_registered(providers::codex::DESKTOP_APP_ID) {
+                "Codex desktop"
+            } else {
+                app
+            }
+        });
+        cli.insert(id.into(), json!({"command":command, "signed_in":available}));
+        local_signins.insert(id.into(), json!({"available":available, "kind":kind, "detected_app":detected_app}));
+    }
     let api: serde_json::Map<_, _> = catalog::SERVICES.iter().filter_map(|app| {
         providers::accounts::key_name(app.id)?;
         Some((app.id.into(), json!(providers::accounts::has_key(app.id))))
@@ -266,7 +276,7 @@ fn setup_state() -> Value {
         "extension_ids": [crate::native_host::EXTENSION_ID],
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
-        "readings": readings, "cli": cli, "api": api, "update": update,
+        "readings": readings, "cli": cli, "local_signins": local_signins, "api": api, "update": update,
     })
 }
 

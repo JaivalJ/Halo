@@ -18,9 +18,10 @@ const halo = path.join(appdata, "Halo");
 const prefsFile = path.join(halo, "preferences.json");
 const updateFile = path.join(halo, "update-check.json");
 const codexHome = path.join(appdata, "codex");
+const claudeHome = path.join(appdata, "claude");
 const env = {
   ...process.env, APPDATA: appdata, HALO_NO_INSTALL_PROMPT: "1", CODEX_HOME: codexHome,
-  CLAUDE_CONFIG_DIR: path.join(appdata, "claude"), DEEPSEEK_API_KEY: "",
+  CLAUDE_CONFIG_DIR: claudeHome, DEEPSEEK_API_KEY: "",
 };
 let processHandle;
 let base;
@@ -99,6 +100,10 @@ async function testServer() {
   assert.equal(fresh.setup.chrome_version, null);
   assert.equal(fresh.setup.bundled_extension_version, fs.existsSync(chromeManifest) ? bundledVersion : null);
   assert.equal(fresh.setup.readings.gemini.sampled_at, null);
+  assert.deepEqual(fresh.setup.local_signins, {
+    claude: { available: false, kind: "claude-code", detected_app: null },
+    codex: { available: false, kind: "codex", detected_app: null },
+  });
   assert.deepEqual(fresh.preferences.visible, defaults);
   assert.equal(fresh.preferences.alerts, "90");
   assert.equal(fresh.preferences.check_for_updates, false);
@@ -111,6 +116,7 @@ async function testServer() {
   assert.equal(fresh.catalog.find(app => app.id === "codex").related_api, "openai-api");
   assert.equal(fresh.catalog.find(app => app.id === "claude").related_api, "anthropic-api");
   assert.equal(fresh.catalog.find(app => app.id === "codex").name, "ChatGPT / Codex");
+  assert.ok(!fresh.catalog.find(app => app.id === "cursor").sources.includes("local"));
   assert.ok(!fresh.catalog.some(app => app.id === "chatgpt"));
   assert.equal(new Set(fresh.catalog.map(app => app.id)).size, fresh.catalog.length);
   assert.equal(typeof fresh.startup, "boolean");
@@ -164,6 +170,34 @@ async function testServer() {
   assert.equal(native({ provider: "gemini", weekly: { used_percent: 9 } }), true);
   assert.equal((await get("api/setup")).readings.gemini.sync_error, null);
   assert.equal(JSON.parse(fs.readFileSync(geminiFile, "utf8")).sync_error, undefined);
+
+  const claudeLogin = path.join(claudeHome, ".credentials.json");
+  const codexLogin = path.join(codexHome, "auth.json");
+  const fakeClaudeAccess = "synthetic-claude-access";
+  const fakeCodexAccess = "synthetic-codex-access";
+  fs.mkdirSync(claudeHome);
+  fs.mkdirSync(codexHome);
+  const writeClaudeLogin = expiresAt => fs.writeFileSync(claudeLogin, JSON.stringify({
+    claudeAiOauth: { accessToken: fakeClaudeAccess, expiresAt },
+  }));
+  writeClaudeLogin(Date.now() + 600_000);
+  fs.writeFileSync(codexLogin, JSON.stringify({ tokens: { access_token: fakeCodexAccess } }));
+  const found = await get("api/state");
+  assert.deepEqual(found.setup.local_signins.claude, {
+    available: true, kind: "claude-code", detected_app: "Claude Code",
+  });
+  const codexSignIn = found.setup.local_signins.codex;
+  assert.equal(codexSignIn.available, true);
+  assert.equal(codexSignIn.kind, "codex");
+  assert.match(codexSignIn.detected_app, /^Codex( desktop)?$/);
+  assert.ok(found.setup.cli.claude.signed_in && found.setup.cli.codex.signed_in);
+  assert.equal(JSON.stringify(found).includes(fakeClaudeAccess), false);
+  assert.equal(JSON.stringify(found).includes(fakeCodexAccess), false);
+  writeClaudeLogin(Date.now() - 600_000);
+  const rechecked = await (await post("api/check-usage", { id: "claude" })).json();
+  assert.deepEqual(rechecked.local_signins.claude, fresh.setup.local_signins.claude);
+  fs.unlinkSync(claudeLogin);
+  fs.unlinkSync(codexLogin);
 
   const edited = structuredClone(fresh);
   Object.assign(edited.preferences, {
