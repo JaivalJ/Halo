@@ -123,6 +123,11 @@ try {
         }
     }
     if (-not $PrebuiltExe) { Sign-Halo $exe }
+    # Some Cargo registry files carry Unix epoch timestamps, earlier than ZIP supports.
+    $zipEpoch = [datetime]'1980-01-01'
+    Get-ChildItem -LiteralPath $portable -Recurse -File |
+        Where-Object LastWriteTime -lt $zipEpoch |
+        ForEach-Object { $_.LastWriteTime = $zipEpoch }
     Compress-Archive -LiteralPath $portable -DestinationPath $zip -Force
 } finally {
     $resolved = (Resolve-Path -LiteralPath $staging).Path
