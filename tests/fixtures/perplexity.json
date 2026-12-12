@@ -1,0 +1,13 @@
+{
+  "response": {
+    "remaining_pro": 23,
+    "remaining_research": 0,
+    "remaining_labs": -1,
+    "free_queries": { "remaining_detail": { "remaining": 5 } }
+  },
+  "limits": [
+    { "label": "Pro search", "remaining": 23 },
+    { "label": "Deep Research", "remaining": 0 },
+    { "label": "Free queries", "remaining": 5 }
+  ]
+}

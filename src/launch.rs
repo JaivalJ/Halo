@@ -54,7 +54,7 @@ impl Drop for ShellApartment {
     }
 }
 
-fn shell_open(target: &str, args: Option<&str>, quiet: bool) -> bool {
+pub(crate) fn shell_open(target: &str, args: Option<&str>, quiet: bool) -> bool {
     let _com = ShellApartment::enter();
     let target = wide(target);
     let args = args.map(wide);

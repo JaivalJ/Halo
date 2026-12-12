@@ -8,6 +8,8 @@ The Chrome extension reads usage information from connected AI sites where you a
 
 The Windows widget reads the usage sources you select. These can include desktop or command-line sign-ins, local activity events, usage files you choose, or a supported provider’s API.
 
+If you choose **Sign in inside Halo** for Perplexity, Microsoft Edge WebView2 stores a separate sign-in session under `%LOCALAPPDATA%\Halo\WebView2`. Halo uses that session to verify sign-in and request Perplexity’s usage page. Halo keeps the resulting usage counts and sync status locally. Your Edge, Chrome, and other apps’ profiles are separate.
+
 ## Network requests
 
 Halo sends usage requests only to providers you connect. When a provider needs credentials, Halo sends them only to the provider that issued them. If you turn on update checks in the **Widget** tab, Halo checks `api.github.com` at most once a day for the latest Halo release. That check sends no usage readings or provider credentials. Update checks are off by default and you can turn them off in the same tab.
@@ -20,7 +22,7 @@ On each start, including in portable mode, Halo registers itself as a Chrome nat
 
 ## Stop sync or delete data
 
-Disconnect a provider in Halo Settings to stop Halo’s usage requests. Remove the extension at `chrome://extensions` to stop all extension sync. Uninstall from Windows **Installed apps** or the **Widget** tab in Halo Settings, and choose to delete Halo’s local data to remove preferences, saved readings, and saved API keys. Use the **Widget** tab for portable copies, then delete the extracted folder.
+Disconnect a provider in Halo Settings to stop Halo’s usage requests. **Sign out** for an inside-Halo connection deletes that provider’s WebView2 session and its cached readings. Remove the extension at `chrome://extensions` to stop all extension sync. Uninstall from Windows **Installed apps** or the **Widget** tab in Halo Settings, and choose to delete Halo’s local data to remove preferences, saved readings, saved API keys, and the WebView2 folder. Use the **Widget** tab for portable copies, then delete the extracted folder.
 
 ## Contact
 

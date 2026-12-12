@@ -144,6 +144,7 @@ pub fn usage_from(provider: &dyn Provider, source: crate::preferences::Source) -
         Source::Api => accounts::fetch(provider.id()),
         Source::Browser if matches!(provider.id(), "muse" | "gemini") => provider.fetch(),
         Source::Browser => cached::web(provider.id()),
+        Source::Webview => crate::webview::usage(provider.id()),
         Source::File => cached::file(provider.id()),
         Source::Shortcut => Ok(Usage::new(None, vec![])),
         Source::Automatic if has_automatic_usage(provider.id()) => provider.fetch(),

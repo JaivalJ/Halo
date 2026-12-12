@@ -124,16 +124,20 @@ fn write_snapshot(path: std::path::PathBuf, data: Value) -> bool {
     crate::snapshot::write(&path, &data).is_ok()
 }
 
-fn save_usage(path: std::path::PathBuf, data: Value, failed: bool) -> bool {
+pub fn save_usage(path: std::path::PathBuf, data: Value, failed: bool) -> bool {
     if crate::sync_status::save(&path, data, failed).is_err() { return false; }
-    // Tell the widget (if running) to refresh now instead of waiting for its next poll.
+    notify_usage_changed();
+    true
+}
+
+pub fn notify_usage_changed() {
+    // Tell the widget (if running) to reload cached readings.
     unsafe {
         let pill = FindWindowW(wide("HaloPill").as_ptr(), std::ptr::null());
         if !pill.is_null() {
             PostMessageW(pill, crate::WM_APP_REFRESH, 0, 0);
         }
     }
-    true
 }
 
 /// Atlas finished a reply while Muse was in the background ("done"), or you looked at Muse

@@ -35,6 +35,7 @@ struct Locations {
     install: PathBuf,
     shortcut: PathBuf,
     profile: PathBuf,
+    webview: PathBuf,
 }
 
 impl Locations {
@@ -43,6 +44,7 @@ impl Locations {
             install: local.join(r"Programs\Halo"),
             shortcut: roaming.join(r"Microsoft\Windows\Start Menu\Programs\Halo.lnk"),
             profile: roaming.join("Halo"),
+            webview: crate::webview::data_folder(local),
         }
     }
 
@@ -67,7 +69,7 @@ impl Locations {
     }
 }
 
-fn absolute_env(name: &str) -> io::Result<PathBuf> {
+pub(crate) fn absolute_env(name: &str) -> io::Result<PathBuf> {
     env::var_os(name).map(PathBuf::from).filter(|path| {
         path.is_absolute() && path.parent().is_some()
             && !path.components().any(|part| part == std::path::Component::ParentDir)
@@ -213,7 +215,7 @@ fn start(exe: &Path, open_settings: bool) -> io::Result<()> {
     command.spawn().map(drop)
 }
 
-fn check_directory(path: &Path) -> io::Result<()> {
+pub(crate) fn check_directory(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 => Ok(()),
         Ok(_) => Err(io::Error::other(format!("Windows cannot manage this folder: {}", path.display()))),
@@ -382,6 +384,7 @@ struct UninstallPlan {
     registry_keys: Vec<&'static str>,
     shortcut: Option<PathBuf>,
     profile: Option<PathBuf>,
+    webview: Option<PathBuf>,
     install: Option<PathBuf>,
 }
 
@@ -394,6 +397,7 @@ fn uninstall_plan(locations: &Locations, installed: bool, owns_run: bool, owns_h
         registry_keys,
         shortcut: installed.then(|| locations.shortcut.clone()),
         profile: purge.then(|| locations.profile.clone()),
+        webview: purge.then(|| locations.webview.clone()),
         install: installed.then(|| locations.install.clone()),
     }
 }
@@ -434,8 +438,17 @@ fn uninstall_current(window: Option<HWND>) -> io::Result<()> {
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES
     };
     if !confirm("Uninstall Halo? This removes Halo from this PC.") { return Ok(()); }
-    let purge = confirm("Also delete your Halo settings and saved readings (including saved API keys)?");
-    if purge { check_directory(&locations.profile)?; }
+    let purge = confirm("Also delete Halo settings, saved readings, API keys, and Halo sign-in sessions?");
+    let _webview = crate::webview::SessionLock::acquire().map_err(|error| {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            io::Error::other("Close the Halo sign-in window or wait for the usage check, then try again.")
+        } else { error }
+    })?;
+    if purge {
+        check_directory(&locations.profile)?;
+        check_directory(locations.webview.parent().unwrap())?;
+        check_directory(&locations.webview)?;
+    }
 
     let owns_run = read_registry(RUN_KEY, Some(RUN_VALUE)).as_deref().is_some_and(|command| {
         run_executable(command).is_some_and(|target| same_path(target, &exe))
@@ -487,12 +500,15 @@ fn execute_uninstall(plan: &UninstallPlan, pending: Option<&Path>) -> io::Result
             r#".\PING.EXE -n 2 127.0.0.1 >nul"#,
             r#" & (if defined HALO_REMOVE_DIR for /L %i in (1,1,6) do @if exist "!HALO_REMOVE_DIR!" (rd /s /q "!HALO_REMOVE_DIR!" 2>nul & if exist "!HALO_REMOVE_DIR!" .\PING.EXE -n 2 127.0.0.1 >nul))"#,
             r#" & (if defined HALO_REMOVE_PROFILE if exist "!HALO_REMOVE_PROFILE!" rd /s /q "!HALO_REMOVE_PROFILE!" 2>nul)"#,
+            r#" & (if defined HALO_REMOVE_WEBVIEW for /L %i in (1,1,6) do @if exist "!HALO_REMOVE_WEBVIEW!" (rd /s /q "!HALO_REMOVE_WEBVIEW!" 2>nul & if exist "!HALO_REMOVE_WEBVIEW!" .\PING.EXE -n 2 127.0.0.1 >nul))"#,
             r#" & (if defined HALO_REMOVE_DIR if exist "!HALO_REMOVE_DIR!" set "HALO_UNINSTALL_FAILED=1")"#,
             r#" & (if defined HALO_REMOVE_PROFILE if exist "!HALO_REMOVE_PROFILE!" set "HALO_UNINSTALL_FAILED=1")"#,
+            r#" & (if defined HALO_REMOVE_WEBVIEW if exist "!HALO_REMOVE_WEBVIEW!" set "HALO_UNINSTALL_FAILED=1")"#,
             r#" & (if defined HALO_PENDING del /q "!HALO_PENDING!" 2>nul)"#,
             r#" & .\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.Windows.Forms; $message = $env:HALO_REMOVAL_MESSAGE; if ($env:HALO_UNINSTALL_FAILED) { $message = 'Halo could not remove all files. Close Halo and try again.' }; [void][System.Windows.Forms.MessageBox]::Show($message, 'Halo')""#,
         ));
-    for (name, path) in [("HALO_REMOVE_DIR", plan.install.as_deref()), ("HALO_REMOVE_PROFILE", plan.profile.as_deref()), ("HALO_PENDING", pending)] {
+    for (name, path) in [("HALO_REMOVE_DIR", plan.install.as_deref()), ("HALO_REMOVE_PROFILE", plan.profile.as_deref()),
+        ("HALO_REMOVE_WEBVIEW", plan.webview.as_deref()), ("HALO_PENDING", pending)] {
         if let Some(path) = path { command.env(name, path); } else { command.env_remove(name); }
     }
     let message = if plan.install.is_some() { UNINSTALLED.to_owned() } else {
@@ -585,19 +601,21 @@ mod tests {
             run_value: Some((RUN_KEY, RUN_VALUE)),
             registry_keys: vec![native_host::REGISTRY_KEY, UNINSTALL_KEY],
             shortcut: Some(PathBuf::from(r"C:\Roaming\Microsoft\Windows\Start Menu\Programs\Halo.lnk")),
-            profile: None,
+            profile: None, webview: None,
             install: Some(PathBuf::from(r"C:\Local\Programs\Halo")),
         });
         let purge = uninstall_plan(&locations, true, false, false, true);
         assert_eq!(purge.run_value, None);
         assert_eq!(purge.profile, Some(PathBuf::from(r"C:\Roaming\Halo")));
+        assert_eq!(purge.webview, Some(PathBuf::from(r"C:\Local\Halo\WebView2")));
         assert_eq!(uninstall_plan(&locations, false, false, false, false), UninstallPlan {
-            run_value: None, registry_keys: vec![], shortcut: None, profile: None, install: None,
+            run_value: None, registry_keys: vec![], shortcut: None, profile: None, webview: None, install: None,
         });
         let portable = uninstall_plan(&locations, false, true, true, true);
         assert_eq!(portable.registry_keys, vec![native_host::REGISTRY_KEY]);
         assert_eq!(portable.run_value, Some((RUN_KEY, RUN_VALUE)));
         assert_eq!(portable.profile, Some(locations.profile));
+        assert_eq!(portable.webview, Some(locations.webview));
         assert_eq!(portable.install, None);
     }
 
