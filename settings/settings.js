@@ -1258,6 +1258,8 @@ function renderSetup(rebuild = false) {
   const settled = connection.state === "connected" &&
     (shownMethod === "webview" || shownMethod === "local" && activeSource(app) === "local");
   const readingStatus = connection.sampled ? "Updated " + readingAge(connection.sampled) : connection.note ?? "";
+  // A connected pass has nothing left to finish, so drop the terminal sign-in prompt.
+  if (settled && $("setup-result").textContent.startsWith("Finish signing in")) $("setup-result").textContent = "";
   if ($("setup-app").value !== setupApp) $("setup-app").value = setupApp;
   $("setup-title").textContent = app ? settled ? appName(app) + " is connected" : "Connect " + appName(app)
     : chrome ? "Add the Chrome extension" : allDone ? "You're all set" : "Finish setup";
@@ -1344,13 +1346,16 @@ function renderMethodStatus(settled) {
     const card = $("cli-method");
     const name = localSigninName(setupApp);
     const heading = card.querySelector("h3");
-    heading.hidden = connected;
+    // A found sign-in that is already the source (or picked by Automatic) needs no action while waiting.
+    const source = prefs.providers[setupApp]?.source ?? "automatic";
+    const inUse = ready && (source === "local" || source === "automatic");
+    heading.hidden = connected || inUse;
     heading.textContent = ready ? "Use your " + name + " sign-in" : "Use " + name + " in a terminal";
     card.querySelector(".setup-steps").hidden = ready;
     for (const node of card.querySelectorAll(".setup-actions a, .setup-actions code")) node.hidden = ready;
     cli.hidden = connected || ready && prefs.providers[setupApp]?.source !== "local";
     const action = $("cli-connect");
-    action.hidden = connected;
+    action.hidden = connected || inUse;
     action.textContent = ready ? "Use my " + name + " sign-in" : "Open " + name + " sign-in";
   }
   const signIn = $("webview-signin");

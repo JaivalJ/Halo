@@ -1021,8 +1021,8 @@ async function testBrowser(modulePath) {
     }));
     await click("Check connection");
     await page.getByText("Saved terminal sign-in found.", { exact: true }).waitFor();
-    await click("Use my Codex sign-in");
-    await page.getByText(/Halo is tracking ChatGPT \/ Codex with your terminal sign-in/).waitFor();
+    // The terminal sign-in is already the chosen source, so there is nothing left to click while it waits.
+    assert.equal(await page.getByRole("button", { name: "Use my Codex sign-in", exact: true }).isVisible(), false);
     assert.ok(!(await page.locator("body").innerText()).includes("fixture-only-credential"));
     // Feed a sample through the control pipe used by the widget without fetching live usage.
     await stamp.getByText("Waiting", { exact: true }).waitFor();
