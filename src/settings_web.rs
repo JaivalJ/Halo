@@ -300,7 +300,7 @@ fn setup_state() -> Value {
         .map(|(label, url)| json!({"label": label, "url": url}));
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
-        "extension_ids": crate::native_host::extension_ids(crate::native_host::WEB_STORE_EXTENSION_ID).collect::<Vec<_>>(),
+        "extension_ids": [crate::native_host::EXTENSION_ID],
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "api": api, "files": files, "update": update,

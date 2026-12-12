@@ -4,6 +4,9 @@
 //! Hover for details, click an icon to open that app, drag to move, right-click for options.
 //! Plain Win32 + GDI+: no webview, no runtime.
 
+#[cfg(all(windows, target_env = "gnu"))]
+std::arch::global_asm!(include_str!(concat!(env!("OUT_DIR"), "/version.s")));
+
 mod activity;
 mod alerts;
 mod distribution;

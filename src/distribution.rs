@@ -23,6 +23,13 @@ const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstal
 const EXTRACT_FIRST: &str = "Extract the ZIP first (right-click → Extract All), then open Halo.exe from the extracted folder.";
 const UNINSTALLED: &str = "Halo is uninstalled. To remove the Chrome extension, open chrome://extensions and click Remove on Halo.";
 const PORTABLE_REMOVAL: &str = "To remove this portable copy of Halo, close Halo and delete its folder yourself.";
+const INSTALL_CHANGES: &str = concat!(
+    "Halo copies its files to %LOCALAPPDATA%\\Programs\\Halo, adds a Start menu shortcut and an Installed apps entry, ",
+    "and updates the Start with Windows entry if you enabled it.\n\n",
+    "Both choices add a Chrome registry entry for your Windows account so the Halo extension can send readings to the widget. ",
+    "Halo checks for updates only if you turn that on in Settings.\n\n",
+    "Privacy policy\nhttps://github.com/JaivalJ/Halo/blob/main/PRIVACY.md",
+);
 
 struct Locations {
     install: PathBuf,
@@ -131,12 +138,12 @@ pub fn handle_launch(open_settings: bool) -> bool {
             let installed_version = read_registry(UNINSTALL_KEY, Some("DisplayVersion"))
                 .as_deref().and_then(release_version);
             if installed_version.zip(release_version(VERSION)).is_some_and(|(a, b)| a < b) {
-                format!("Update the installed Halo to v{VERSION}?")
+                format!("Update the installed Halo to v{VERSION}?\n\n{INSTALL_CHANGES}")
             } else {
                 return start(&installed, open_settings).map(|()| true);
             }
         } else {
-            "Install Halo for this Windows account? Halo will copy itself to your user folder, add a Start menu shortcut, and appear in Installed apps so you can uninstall it.".into()
+            format!("Install Halo for this Windows account?\n\n{INSTALL_CHANGES}")
         };
         match install_choice(&prompt, installed.is_file()) {
             IDYES => install(&locations, &exe, open_settings).map(|()| true),
@@ -173,7 +180,7 @@ fn install_choice(text: &str, update: bool) -> i32 {
     LABEL.with(|label| label.set(if update { "Update" } else { "Install" }));
     unsafe {
         let hook = SetWindowsHookExW(WH_CBT, Some(rename_buttons), null_mut(), GetCurrentThreadId());
-        let choice = MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Halo").as_ptr(), MB_YESNO | MB_ICONQUESTION);
+        let choice = MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Halo").as_ptr(), MB_YESNO | MB_ICONWARNING);
         if !hook.is_null() { UnhookWindowsHookEx(hook); }
         choice
     }

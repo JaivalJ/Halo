@@ -1,19 +1,27 @@
 # Halo privacy policy
 
-This policy covers the Halo Windows widget and the Halo usage sync extension for Chrome. Halo works without a Halo account. The developer collects, sells, or shares no user data and operates no telemetry or analytics service.
+This policy covers the Halo Windows widget and its bundled Chrome extension. Halo requires no Halo account and collects no telemetry. The developer receives no usage readings or account data.
 
 ## What Halo reads
 
-The Chrome extension reads usage information from supported AI sites where you are signed in. Depending on the site, that includes usage counts, percentages, plan names, and reset times. The extension uses Chrome’s active session to request this information from the same provider. For Muse it also reads whether a reply is ready or has been seen. Halo can use a short excerpt from the beginning of a Muse reply as a label in the widget. The extension sends these fields and its connection status to the Halo app on your PC using Chrome native messaging. It also tells the local Halo Settings page whether the extension is installed and which version it is running.
+The Chrome extension reads usage information from connected AI sites where you are signed in. It sends usage counts, percentages, plan names, reset times, and sync status only to the Halo app on your PC. For Muse it can also send reply status and a short excerpt from the start of a reply for the widget label. The extension uses Chrome’s existing sign-in with the provider and keeps cookies, tokens, and API keys in the browser. It tells the local Halo Settings page which extension version is running.
 
-The Windows widget reads the usage sources you select. These can include desktop or command-line sign-ins, local activity events, usage files you choose, or a supported provider’s API. Provider credentials stay on your PC except when Halo uses them to authenticate a request to the provider that issued them. The extension does not send cookies, tokens, or API keys to the widget.
+The Windows widget reads the usage sources you select. These can include desktop or command-line sign-ins, local activity events, usage files you choose, or a supported provider’s API.
+
+## Network requests
+
+Halo sends usage requests only to providers you connect. When a provider needs credentials, Halo sends them only to the provider that issued them. If you turn on update checks in the **Widget** tab, Halo checks `api.github.com` at most once a day for the latest Halo release. That check sends no usage readings or provider credentials. Update checks are off by default and you can turn them off in the same tab.
 
 ## Where Halo stores data
 
 Halo stores preferences, cached usage readings, and local activity state under `%APPDATA%\Halo`. If you save API keys in Halo, Windows encrypts them for your Windows account. Chrome manages its own sign-in data in your browser profile.
 
-Disconnect a provider in Halo Settings or remove the extension from `chrome://extensions` to stop browser sync. The Windows uninstaller can also delete the Halo profile, including saved readings and API keys.
+On each start, including in portable mode, Halo registers itself as a Chrome native messaging host in your Windows account’s registry. That entry points to a local manifest that lets Chrome deliver readings from the Halo extension to `Halo.exe`.
+
+## Stop sync or delete data
+
+Disconnect a provider in Halo Settings to stop Halo’s usage requests. Remove the extension at `chrome://extensions` to stop all extension sync. Uninstall from Windows **Installed apps** or the **Widget** tab in Halo Settings, and choose to delete Halo’s local data to remove preferences, saved readings, and saved API keys. Use the **Widget** tab for portable copies, then delete the extracted folder.
 
 ## Contact
 
-For privacy questions or requests, open a [GitHub issue for Halo](https://github.com/JaivalJ/Halo/issues). Keep credentials and account data out of public reports.
+Keep credentials and account data out of public reports when you ask a privacy question. [Open a Halo issue on GitHub](https://github.com/JaivalJ/Halo/issues)

@@ -1,30 +1,29 @@
-# Sign Halo for Windows
+# Sign Halo for Windows with SignPath Foundation
 
-Azure Artifact Signing, formerly Trusted Signing, costs about US$10 per month on the Basic plan and requires identity validation. SignPath Foundation offers free signing for qualifying open-source projects through an application. [Azure pricing and identity validation](https://azure.microsoft.com/en-us/products/artifact-signing/) · [Apply to SignPath Foundation](https://signpath.org/)
+Halo uses the SignPath Foundation program for free open-source code signing once the project is approved and the repository is configured. Until then, the Windows workflow builds and tests an unsigned release ZIP. [SignPath Foundation terms](https://signpath.org/terms.html)
 
-## GitHub Actions with Azure
+## Set up signing
 
-1. Create an Artifact Signing account, complete identity validation, and create a public-trust certificate profile. Give the Entra application the **Artifact Signing Certificate Profile Signer** role on the profile. [Azure setup](https://learn.microsoft.com/en-us/azure/trusted-signing/how-to-signing-integrations)
-2. Configure a federated credential for `JaivalJ/Halo` that matches the GitHub ref you will use to sign. Release tags and manual runs from a branch have different OIDC subjects. [Configure Azure OIDC](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure)
-3. In the repository’s Actions secrets, set `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID`. Set `AZURE_SIGNING_ENDPOINT` to the regional service URL, `AZURE_SIGNING_ACCOUNT` to the signing account name, and `AZURE_SIGNING_PROFILE` to the certificate profile name.
-4. Run **Windows portable build** from the trusted ref. The workflow uses `azure/login` and the Azure Artifact Signing action. When the six secrets are present, it signs `halo.exe` before packaging. With any missing secret, it produces an unsigned ZIP. [Azure Artifact Signing action](https://github.com/Azure/artifact-signing-action)
+1. Apply to the SignPath Foundation open-source program using the [draft application answers](SIGNPATH-APPLICATION.md). [Application form](https://signpath.org/apply)
+2. Enable multi-factor authentication on both GitHub and SignPath. JaivalJ is Halo’s committer, reviewer, and release approver.
+3. After approval, create the **Halo** project in SignPath. Add **GitHub.com** as a trusted build system, link it to the project, and install the SignPath GitHub App with access to `JaivalJ/Halo`. [SignPath GitHub integration](https://docs.signpath.io/trusted-build-systems/github)
+4. Upload [`.signpath/artifact-configuration.xml`](../.signpath/artifact-configuration.xml) as the project’s default artifact configuration. Create a release signing policy that uses the Foundation certificate and requires manual approval by JaivalJ. Give the CI API token submit access for that policy. [SignPath project setup](https://docs.signpath.io/projects)
+5. In the repository’s Actions settings, add `SIGNPATH_API_TOKEN` as a secret. Add `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, and `SIGNPATH_SIGNING_POLICY_SLUG` as repository variables using the values from SignPath.
+6. After SignPath approves Halo, uncomment the attribution in the README’s **Code signing policy** section and remove the `enable once SignPath approves` comment. Link to that section from the signed download or release page. Update the README’s SmartScreen instructions when a signed ZIP is available.
 
-## Local packaging
+## Build and approve a release
 
-Run `./tools/package.ps1` for an unsigned build. For Azure signing, install the client tools and make `signtool.exe` available on `PATH`. Authenticate with Azure, then set the signing command and the paths to the Dlib and metadata JSON. [Azure SignTool and metadata setup](https://learn.microsoft.com/en-us/azure/trusted-signing/how-to-signing-integrations)
+Run **Windows portable build** for the release tag. The workflow builds `Halo.exe` and uploads it inside a GitHub Actions artifact ZIP. SignPath checks the executable’s product name and compares its file and product versions with the Cargo package version supplied by the workflow. Approve each release’s signing request in SignPath within the workflow’s one-hour wait. The workflow packages the returned executable and runs the browser and native-host tests from the extracted release ZIP. [SignPath artifact configuration](https://docs.signpath.io/artifact-configuration/syntax)
 
-```powershell
-$env:HALO_SIGN_COMMAND = 'azure'
-$env:HALO_SIGN_DLIB = 'C:\Signing\Azure.CodeSigning.Dlib.dll'
-$env:HALO_SIGN_METADATA = 'C:\Signing\metadata.json'
-./tools/package.ps1
-```
+If any signing value is missing, the workflow packages the unsigned executable. A configured signing request that fails or times out fails the build. Published signed ZIPs should come from the workflow artifact named `halo-windows-x64`.
 
-For another signing service, set `HALO_SIGN_COMMAND` to a trusted PowerShell command template such as `& 'C:\Signing\sign-halo.ps1' {file}`. The script substitutes the quoted path to the staged `Halo.exe`. Leave `{file}` unquoted in the template. The signing command must throw or return a nonzero exit code on failure.
+## Verify a release
 
-Extract the resulting ZIP and verify that the status is `Valid` and that the certificate shows the expected publisher.
+Extract the release ZIP and run these commands from its Halo folder in PowerShell.
 
 ```powershell
-Get-AuthenticodeSignature -LiteralPath '.\Halo-0.8.0-windows-x64\Halo.exe' |
-    Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
+Get-AuthenticodeSignature .\Halo.exe | Format-List Status, StatusMessage, SignerCertificate
+(Get-Item .\Halo.exe).VersionInfo | Format-List ProductName, ProductVersion, FileVersion
 ```
+
+For a signed release, check for `Valid` and a signer certificate issued to SignPath Foundation. ProductName should be `Halo`. ProductVersion and FileVersion should match the release version. Compare the ZIP’s SHA-256 hash with `SHA256SUMS.txt` from the same workflow artifact.

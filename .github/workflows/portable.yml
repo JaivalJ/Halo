@@ -7,68 +7,79 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   windows:
     runs-on: windows-latest
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v7
       - name: Run Rust tests
         run: cargo test --locked
       - name: Build Halo
-        run: ./tools/package.ps1 -BuildOnly
+        id: build
+        run: |
+          ./tools/package.ps1 -BuildOnly
+          New-Item -ItemType Directory -Path unsigned | Out-Null
+          Copy-Item -LiteralPath target/release/halo.exe -Destination unsigned/Halo.exe
+          $version = (Select-String -LiteralPath Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Check signing configuration
         id: signing
         if: github.repository == 'JaivalJ/Halo'
         env:
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
         run: |
-          if ($env:AZURE_CLIENT_ID -and $env:AZURE_TENANT_ID -and $env:AZURE_SUBSCRIPTION_ID `
-              -and $env:AZURE_SIGNING_ENDPOINT -and $env:AZURE_SIGNING_ACCOUNT -and $env:AZURE_SIGNING_PROFILE) {
+          if ($env:HAS_SIGNPATH_TOKEN -eq 'true' -and $env:SIGNPATH_ORGANIZATION_ID `
+              -and $env:SIGNPATH_PROJECT_SLUG -and $env:SIGNPATH_SIGNING_POLICY_SLUG) {
             'enabled=true' >> $env:GITHUB_OUTPUT
           }
-      - name: Log in to Azure with OIDC
+      - name: Upload unsigned Halo
+        id: upload-unsigned
         if: steps.signing.outputs.enabled == 'true'
-        uses: azure/login@v3
+        uses: actions/upload-artifact@v7
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      - name: Sign Halo with Azure Artifact Signing
+          name: halo-unsigned
+          path: unsigned/Halo.exe
+          archive: true
+          if-no-files-found: error
+      - name: Sign Halo with SignPath
         if: steps.signing.outputs.enabled == 'true'
-        uses: azure/artifact-signing-action@v2
+        uses: signpath/github-action-submit-signing-request@v3
         with:
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
-          files: ${{ github.workspace }}\target\release\halo.exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+          parameters: |
+            version: ${{ toJSON(steps.build.outputs.version) }}
       - name: Build portable ZIP
-        run: ./tools/package.ps1 -SkipBuild
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+        run: |
+          $exe = if ($env:SIGNING_ENABLED -eq 'true') { 'signed/Halo.exe' } else { 'unsigned/Halo.exe' }
+          ./tools/package.ps1 -PrebuiltExe $exe
       - name: Run browser and native-host tests
         run: |
-          node tests/gemini.cjs target/release/halo.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tests/web-usage.cjs target/release/halo.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $zip = Get-ChildItem dist/Halo-*-windows-x64.zip | Select-Object -First 1
           $extracted = Join-Path $env:RUNNER_TEMP 'halo-portable'
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extracted
+          $exe = Join-Path $extracted "$($zip.BaseName)/Halo.exe"
           $browserTests = Join-Path $env:RUNNER_TEMP 'halo-browser-tests'
           npm install --prefix $browserTests --no-audit --no-fund --ignore-scripts playwright-core@1.65.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:HALO_PLAYWRIGHT = Join-Path $browserTests 'node_modules/playwright-core'
-          node tests/settings.cjs (Join-Path $extracted "$($zip.BaseName)/Halo.exe")
+          foreach ($test in 'settings', 'web-usage', 'gemini') {
+            node "tests/$test.cjs" $exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: halo-windows-x64
