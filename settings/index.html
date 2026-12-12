@@ -10,149 +10,182 @@
   <script src="settings.js" defer></script>
 </head>
 <body>
-  <header class="top">
-    <div class="top-inner">
-      <div class="brand"><img src="halo.png" width="28" height="28" alt=""><span>Halo</span><span class="brand-divider"></span><span class="brand-section">Settings</span></div>
-      <div id="save-controls" class="save-area"><span id="save-status" role="status"></span><button id="discard" class="secondary" type="button" hidden>Discard changes</button><button id="save" class="primary" type="button" disabled>Save changes</button></div>
+  <header class="carrier">
+    <div class="frame">
+      <div class="top-row">
+        <div class="brand"><img src="halo.png" width="30" height="30" alt=""><strong>Halo</strong><span>Settings</span></div>
+        <nav class="navigation" aria-label="Settings sections" hidden>
+          <button type="button" data-view="setup" aria-controls="view-setup">Set up</button>
+          <button type="button" data-view="widget" aria-controls="view-widget">Widget</button>
+          <button type="button" data-view="library" aria-controls="view-library">Apps</button>
+        </nav>
+      </div>
+      <div id="itinerary-wrap" class="itinerary-wrap" hidden>
+        <div id="itinerary" class="itinerary" role="group" aria-label="Setup steps"></div>
+      </div>
     </div>
-    <p id="load-error" role="alert" hidden>This settings page has closed. Right-click the Halo widget and choose Settings to open it again.</p>
   </header>
-  <main>
-    <div id="workspace" hidden>
-      <nav class="navigation" aria-label="Settings sections">
-        <button type="button" data-view="widget">Widget</button>
-        <button type="button" data-view="library">App library</button>
-        <button type="button" data-view="setup">Connect apps</button>
-      </nav>
-      <section id="update-banner" class="update-banner" aria-label="Halo update" hidden>
-        <a id="update-release" class="provider-link" target="_blank" rel="noopener noreferrer"></a>
-        <p>Download and extract the new release. Exit Halo, then open Halo.exe from the new folder. If you loaded the extension manually, open chrome://extensions, remove the old Halo extension, and load the new extension folder.</p>
-      </section>
-      <section id="view-widget" hidden>
-        <div class="intro">
-          <h1 tabindex="-1">Your widget</h1>
-          <p>Arrange your apps and decide what Halo shows on your desktop.</p>
-        </div>
-        <div class="workspace">
-        <section class="preview-column" aria-labelledby="preview-title">
-        <div class="preview">
-          <div class="preview-top"><h2 id="preview-title">Widget preview</h2><span id="visible-summary"></span></div>
-          <div id="preview-stage" class="preview-stage"><div id="preview-pill" class="preview-pill"></div></div>
-        </div>
-        <fieldset id="widget" class="widget-settings">
-          <legend>Display</legend>
-          <div class="field">
-            <label for="layout">Layout</label>
-            <select id="layout">
-              <option value="vertical">Vertical</option>
-              <option value="horizontal">Horizontal</option>
-              <option value="compact">Compact icons</option>
-            </select>
+
+  <div class="frame notices">
+    <p id="load-error" class="notice warning" role="alert" hidden><span data-icon="alert"></span>This settings page has closed. Right-click the Halo widget and choose Settings to open it again.</p>
+    <section id="update-banner" class="notice" aria-label="Halo update" hidden>
+      <a id="update-release" class="provider-link" target="_blank" rel="noopener noreferrer"></a>
+      <p>Download and extract the new release. Exit Halo, then open Halo.exe from the new folder. If you loaded the extension manually, open chrome://extensions, remove the old Halo extension, and load the new extension folder.</p>
+    </section>
+    <p id="page-status" class="notice" role="status" hidden></p>
+  </div>
+
+  <main id="workspace" class="frame workspace" hidden>
+    <section id="view-setup" class="view" hidden>
+      <div class="setup-layout">
+        <section aria-labelledby="setup-title">
+          <div class="intro">
+            <h1 id="setup-title" tabindex="-1">Add the Chrome extension</h1>
+            <p id="setup-subtitle"><span id="first-run-welcome" hidden>Halo is a small widget that shows how much of your AI plans’ usage you have left and when it resets. </span><span id="setup-guidance"></span></p>
           </div>
-          <div class="field">
-            <label for="detail">Hover card</label>
-            <select id="detail">
-              <option value="all">All visible apps</option>
-              <option value="hovered">App under the pointer</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="summary">Usage shown on the pill</label>
-            <select id="summary">
-              <option value="weekly">Weekly when available</option>
-              <option value="session">5-hour when available</option>
-              <option value="tightest">Lowest allowance left</option>
-            </select>
-          </div>
-          <label class="check"><input id="topmost" type="checkbox"> Always on top</label>
-          <div class="field">
-            <label for="alerts">Alerts</label>
-            <select id="alerts">
-              <option value="off">Off</option>
-              <option value="80">When 80% used</option>
-              <option value="90">When 90% used</option>
-            </select>
-          </div>
-          <label class="check"><input id="check-for-updates" type="checkbox"> Check for updates</label>
-        </fieldset>
-        <div class="startup-setting">
-          <label class="check"><input id="startup" type="checkbox"> Start with Windows</label>
-          <p>Applies immediately.</p>
-        </div>
+          <article class="pass surface" aria-labelledby="pass-name">
+            <div class="pass-body">
+              <div class="pass-head">
+                <div class="pass-identity">
+                  <span id="pass-mark"></span>
+                  <h2 id="pass-name">Chrome extension</h2>
+                </div>
+                <button id="pass-alternate" class="quiet" type="button" hidden></button>
+              </div>
+              <dl id="pass-fields" class="pass-fields"></dl>
+              <section id="setup-chrome" hidden>
+                <p id="extension-installed" class="reading-note" data-recent="true" hidden>Halo extension is installed in this Chrome profile</p>
+                <p id="extension-outdated" class="notice warning" role="status" hidden></p>
+                <p id="extension-missing" class="notice warning" hidden><span data-icon="alert"></span>Halo couldn’t find the extension folder next to Halo.exe. Extract the entire download to one folder and open Halo.exe from there.</p>
+                <ol class="setup-steps">
+                  <li>
+                    <strong>Open Chrome’s Extensions page</strong>
+                    <p>Paste this address into Chrome’s address bar. Switch on <strong>Developer mode</strong> in the top-right corner.</p>
+                    <div class="copy-row"><input id="chrome-address" aria-label="Chrome Extensions address" readonly value="chrome://extensions"><button class="primary step-action" type="button" data-copy="chrome-address"><span data-icon="copy"></span>Copy address</button></div>
+                  </li>
+                  <li>
+                    <strong>Load the Halo extension</strong>
+                    <p>Click <strong>Load unpacked</strong> in the top-left corner. Pick the <code>extension</code> folder next to Halo.exe. If Halo is already listed, click its Reload button.</p>
+                    <div class="copy-row"><textarea id="extension-folder" aria-label="Halo extension folder" rows="3" readonly></textarea><button id="copy-folder" class="secondary" type="button" data-copy="extension-folder"><span data-icon="copy"></span>Copy folder path</button></div>
+                  </li>
+                  <li>
+                    <strong>Come back to this page</strong>
+                    <p>Halo checks for the extension automatically when you return. You can also refresh this page.</p>
+                  </li>
+                </ol>
+              </section>
+              <div id="app-instructions" hidden></div>
+              <section id="setup-done" hidden>
+                <ul class="done-tips">
+                  <li>Right-click the widget and choose Settings to come back here.</li>
+                  <li>Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>U</kbd> to show or hide the widget.</li>
+                  <li>Halo alerts you when you’ve used 90% of a limit by default. You can change this in Widget.</li>
+                </ul>
+                <button type="button" class="primary" data-view="widget">Go to Widget</button>
+              </section>
+              <p id="setup-result" class="hint feedback" role="status"></p>
+            </div>
+            <div class="pass-stub">
+              <span class="field-name">Status</span>
+              <div id="pass-stamp" class="stamp" role="status"></div>
+              <p id="pass-status" class="hint"></p>
+              <p id="auto-check" class="hint">Checks automatically</p>
+              <button id="check-connection" class="quiet" type="button">Check connection</button>
+              <button id="setup-options" class="quiet" type="button" hidden>App options</button>
+            </div>
+          </article>
         </section>
-        <section class="apps" aria-labelledby="apps-title">
+        <aside aria-labelledby="your-apps-title">
+          <h2 id="your-apps-title">Your apps</h2>
+          <div id="setup-app-list"></div>
+          <button id="add-another-app" class="quiet add-app" type="button" aria-controls="setup-app" aria-expanded="false"><span data-icon="plus"></span>Add another app</button>
+          <select id="setup-app" class="app-picker" aria-labelledby="add-another-app" hidden></select>
+        </aside>
+      </div>
+    </section>
+
+    <section id="view-widget" class="view" hidden>
+      <div class="intro">
+        <h1 tabindex="-1">Your widget</h1>
+        <p>Arrange your apps and choose what Halo shows on your desktop.</p>
+      </div>
+      <div class="widget-layout">
+        <section aria-labelledby="preview-title">
+          <div class="preview">
+            <div class="preview-top"><h2 id="preview-title">Widget preview</h2><span id="visible-summary"></span></div>
+            <div id="preview-stage" class="preview-stage">
+              <div id="preview-pill" class="preview-pill"></div>
+              <div id="preview-hover" class="preview-hover" hidden></div>
+            </div>
+          </div>
+          <fieldset id="widget" class="widget-settings">
+            <legend>Display</legend>
+            <div class="field">
+              <label for="layout">Layout</label>
+              <select id="layout"><option value="vertical">Vertical</option><option value="horizontal">Horizontal</option><option value="compact">Compact icons</option></select>
+            </div>
+            <div class="field">
+              <label for="detail">Hover card</label>
+              <select id="detail"><option value="all">All visible apps</option><option value="hovered">App under the pointer</option></select>
+            </div>
+            <div class="field">
+              <label for="summary">Usage shown on the pill</label>
+              <select id="summary"><option value="weekly">Weekly when available</option><option value="session">5-hour when available</option><option value="tightest">Lowest allowance left</option></select>
+            </div>
+            <div class="field">
+              <label for="alerts">Alerts</label>
+              <select id="alerts"><option value="off">Off</option><option value="80">When 80% used</option><option value="90">When 90% used</option></select>
+            </div>
+            <label class="field">Always on top <input id="topmost" type="checkbox"></label>
+            <label class="field"><span>Start with Windows <small>Applies immediately</small></span><input id="startup" type="checkbox"></label>
+            <label class="field">Check for updates <input id="check-for-updates" type="checkbox"></label>
+          </fieldset>
+        </section>
+        <section aria-labelledby="apps-title">
           <div class="apps-heading">
             <h2 id="apps-title" tabindex="-1">On your widget</h2>
             <button class="secondary" type="button" data-view="library">Browse apps</button>
           </div>
-          <p class="hint">Use the arrows to move an app up or down. Save changes to apply the new order.</p>
           <div id="widget-list"></div>
         </section>
+      </div>
+      <div class="uninstall-row">
+        <button id="uninstall" class="quiet danger" type="button">Uninstall Halo…</button>
+      </div>
+    </section>
+
+    <section id="view-library" class="view" hidden>
+      <div class="intro">
+        <h1 tabindex="-1">Apps</h1>
+        <p>Switch on the apps you want on your widget, or choose Connect to see how to get usage readings.</p>
+      </div>
+      <div class="browse">
+        <div class="search-label">
+          <label for="search"><span data-icon="search"></span><span class="sr-only">Find an app</span></label>
+          <input id="search" type="search" placeholder="Find an app" autocomplete="off">
+          <button id="clear-search" class="icon-button" type="button" aria-label="Clear search" data-icon="x" hidden></button>
         </div>
-        <section class="apps" aria-labelledby="uninstall-title">
-          <h2 id="uninstall-title">Uninstall</h2>
-          <button id="uninstall" class="secondary" type="button">Uninstall Halo…</button>
-        </section>
-      </section>
-      <section id="view-library" class="library" hidden>
-        <div class="intro">
-          <h1 tabindex="-1">App library</h1>
-          <p>Switch on an app to show it on your widget. In Connect apps, you can see which readings Halo can display and how to get them.</p>
-        </div>
-        <div class="browse">
-          <label class="search-label"><span class="sr-only">Find an app</span><input id="search" type="search" placeholder="Find an app" autocomplete="off"></label>
-          <button id="add-custom" type="button" class="secondary">Add custom app</button>
-        </div>
-        <div id="app-list"></div>
-      </section>
-      <section id="view-setup" class="setup" hidden>
-        <div class="intro">
-          <h1 tabindex="-1">Connect your apps</h1>
-          <div id="first-run-welcome" hidden>
-            <p>Halo is a small widget that shows how much of your AI plans’ usage limits you have left, and when they reset.</p>
-            <ol>
-              <li>Add the Halo extension to Chrome, once.</li>
-              <li>Pick each AI you use below and follow its sign-in step.</li>
-              <li>Right-click the widget any time for Settings. Ctrl+Alt+U shows or hides it.</li>
-            </ol>
-            <p>ChatGPT, Claude and Gemini are already on your widget. Connect them below or change them in Widget.</p>
-            <label class="check"><input id="welcome-updates" type="checkbox"> Tell me when a new Halo version is out. Halo checks GitHub once a day.</label>
-          </div>
-        </div>
-        <details id="setup-chrome" class="chrome-setup" open>
-          <summary>Step 1. One-time Chrome extension setup
-            <span id="extension-installed" class="reading-note" data-recent="true" hidden>Halo extension is installed in this Chrome profile</span>
-            <span id="extension-outdated" class="reading-note extension-warning" role="status" hidden></span>
-          </summary>
-          <p class="hint">Add the extension in the Chrome window where you’re signed in to your AIs (your Chrome profile).</p>
-          <ol class="setup-steps">
-            <li>
-              <h2>Open Chrome’s Extensions page</h2>
-              <p>Paste this address into Chrome’s address bar. Switch on <strong>Developer mode</strong> in the top-right corner of the page.</p>
-              <div class="copy-row"><input id="chrome-address" aria-label="Chrome Extensions address" readonly value="chrome://extensions"><button class="secondary" type="button" data-copy="chrome-address">Copy address</button></div>
-            </li>
-            <li>
-              <h2>Load the Halo extension</h2>
-              <p>Click <strong>Load unpacked</strong> in the top-left corner. Pick the <code>extension</code> folder that came in the Halo download, next to Halo.exe. If Halo is already listed, click its Reload button.</p>
-              <div class="copy-row"><input id="extension-folder" aria-label="Halo extension folder" readonly><button id="copy-folder" class="secondary" type="button" data-copy="extension-folder">Copy folder path</button></div>
-              <p id="extension-missing" class="notice" hidden>Halo couldn’t find the extension folder next to Halo.exe. Extract the entire download to one folder and open Halo.exe from there.</p>
-            </li>
-            <li>
-              <h2>Come back to this page</h2>
-              <p>Halo checks for the extension automatically when you return. You can also refresh this page.</p>
-            </li>
-          </ol>
-        </details>
-        <section class="app-connection" aria-labelledby="app-connection-title">
-          <h2 id="app-connection-title">Choose an app</h2>
-          <label class="field"><span class="sr-only">App to connect</span><select id="setup-app"></select></label>
-          <div id="app-instructions"></div>
-          <p id="setup-result" class="hint" role="status"></p>
-        </section>
-        <button type="button" class="secondary" data-view="library">Go to App library</button>
-      </section>
-    </div>
+        <button id="add-custom" type="button" class="secondary"><span data-icon="plus"></span>Add custom app</button>
+      </div>
+      <div id="app-list"></div>
+    </section>
   </main>
+
+  <footer id="save-controls" class="save-bar" hidden>
+    <div class="frame save-area">
+      <span id="save-status" role="status">You have unsaved changes</span>
+      <div class="save-actions">
+        <button id="discard" class="secondary" type="button">Discard changes</button>
+        <button id="save" class="primary" type="button" disabled>Save changes</button>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="app-options-dialog" aria-labelledby="app-options-title">
+    <h2 id="app-options-title"></h2>
+    <div id="app-options-body"></div>
+    <div class="dialog-actions"><button id="close-app-options" class="secondary" type="button">Close options</button></div>
+  </dialog>
   <dialog id="custom-dialog" aria-labelledby="custom-title">
     <h2 id="custom-title">Add custom app</h2>
     <form id="custom-form">

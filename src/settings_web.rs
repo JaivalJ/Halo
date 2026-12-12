@@ -229,6 +229,24 @@ fn cli_login(id: &str) -> Option<(&'static str, bool)> {
     }
 }
 
+fn preview_sample(usage: &providers::Usage) -> Value {
+    use providers::Reading;
+    let limits: Vec<_> = usage.limits.iter().map(|limit| {
+        let (kind, amount, currency) = match limit.reading {
+            Reading::PercentUsed(used) => ("percent", json!((100.0 - used).clamp(0.0, 100.0)), None),
+            Reading::CountLeft(left) => ("count", json!(left), None),
+            Reading::Credits(credits) => ("credits", json!(credits), None),
+            Reading::Balance(currency, cents) => ("balance", json!(cents), Some(currency.code())),
+            Reading::Spend(currency, cents) => ("spend", json!(cents), Some(currency.code())),
+        };
+        json!({
+            "label": limit.label, "session": limit.is_session(), "resets_at": limit.resets_at,
+            "kind": kind, "amount": amount, "currency": currency,
+        })
+    }).collect();
+    json!({"sampled_at": usage.sampled_at, "limits": limits})
+}
+
 fn setup_state() -> Value {
     let connection = std::fs::read(crate::native_host::connection_path()).ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
@@ -238,6 +256,7 @@ fn setup_state() -> Value {
     let manifest = manifest_path.and_then(|path| std::fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
     let apps = providers::all();
+    let mut browser_preview = serde_json::Map::new();
     let readings: serde_json::Map<_, _> = BROWSER_PAGES.iter().map(|&(id, url)| {
         use providers::Provider;
         let sample = match id {
@@ -245,7 +264,14 @@ fn setup_state() -> Value {
             "muse" => providers::muse::Muse.fetch(),
             _ => providers::cached::web(id),
         };
-        let timestamp = sample.ok().and_then(|usage| usage.sampled_at);
+        let timestamp = sample.as_ref().ok().and_then(|usage| usage.sampled_at);
+        if let Ok(usage) = sample {
+            let mut preview = preview_sample(&usage);
+            if id == "claude" {
+                preview["current"] = json!(providers::claude::current_browser_reading(&usage, crate::timefmt::now()));
+            }
+            browser_preview.insert(id.into(), preview);
+        }
         let error = crate::sync_status::current(id).and_then(|error| {
             apps.iter().find(|app| app.id() == id).map(|app| error.message(app.name()))
         });
@@ -259,14 +285,26 @@ fn setup_state() -> Value {
         providers::accounts::key_name(app.id)?;
         Some((app.id.into(), json!(providers::accounts::has_key(app.id))))
     }).collect();
-    let update = Preferences::load().check_for_updates.then(crate::updates::available).flatten()
+    let prefs = Preferences::load();
+    let mut file_preview = serde_json::Map::new();
+    let files: serde_json::Map<_, _> = prefs.providers.iter()
+        .filter(|(_, app)| app.source == Source::File)
+        .map(|(id, _)| {
+            let sample = providers::cached::file(id);
+            let available = sample.is_ok();
+            if let Ok(usage) = sample { file_preview.insert(id.clone(), preview_sample(&usage)); }
+            (id.clone(), json!(available))
+        })
+        .collect();
+    let update = prefs.check_for_updates.then(crate::updates::available).flatten()
         .map(|(label, url)| json!({"label": label, "url": url}));
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
         "extension_ids": crate::native_host::extension_ids(crate::native_host::WEB_STORE_EXTENSION_ID).collect::<Vec<_>>(),
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
-        "readings": readings, "cli": cli, "api": api, "update": update,
+        "readings": readings, "cli": cli, "api": api, "files": files, "update": update,
+        "preview": {"browser": browser_preview, "file": file_preview},
     })
 }
 

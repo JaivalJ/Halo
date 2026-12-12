@@ -22,14 +22,54 @@ let revision;
 let catalog;
 let dirty = false;
 let saving = false;
+let firstRun;
 let view;
 let setup;
+const chromeLeg = Symbol("chrome");
+const doneLeg = Symbol("done");
+let pickedLeg;
+let shownLeg;
 let setupApp = "";
+let advanceSetup;
+let railLegs = [];
+let asideApps = [];
 let extensionState = "checking";
 let extensionProfile;
 let probingExtension = false;
 let expanded;
 let editing;
+let optionsApp;
+
+const svgPaths = {
+  check: "M4 10l4 4 8-8",
+  alert: "M10 7v4m0 3v.1M10 2l8 15H2z",
+  up: "M10 16V4m-5 5 5-5 5 5",
+  down: "M10 4v12m-5-5 5 5 5-5",
+  external: "M11 4h5v5m0-5-7 7m6 0v5H4V5h5",
+  copy: "M7 7h9v9H7zM13 7V4H4v9h3",
+  plus: "M10 4v12M4 10h12",
+  search: "M13 13l4 4M14 9A5 5 0 1 1 4 9a5 5 0 0 1 10 0Z",
+  chevron: "m8 5 5 5-5 5",
+  x: "m5 5 10 10M15 5 5 15",
+  browser: "M3 4h14v12H3zM3 8h14m-11-2h.1m2 0h.1",
+};
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.75");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", svgPaths[name]);
+  svg.append(path);
+  return svg;
+}
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -46,28 +86,36 @@ function button(className, label, action) {
 }
 
 function status(text, error = false) {
-  $("save-status").textContent = text;
-  $("save-status").dataset.error = String(error);
+  const message = $(dirty ? "save-status" : "page-status");
+  message.textContent = text;
+  message.dataset.error = String(error);
+  if (!dirty) message.hidden = !text;
+}
+
+function showSaveBar() {
+  $("save-controls").hidden = !dirty;
+  document.body.classList.toggle("has-unsaved", dirty);
+  if (dirty) $("page-status").hidden = true;
 }
 
 async function copyAddress(input) {
+  const result = $("setup-result");
   try {
     await navigator.clipboard.writeText(input.value);
-    status("Copied to clipboard");
+    result.textContent = "Copied to clipboard";
   } catch {
-    input.closest("details").open = true;
+    if (input.closest("[hidden]")) openConnection(chromeLeg);
     input.focus();
     input.select();
-    status("Press Ctrl+C to copy");
+    result.textContent = "Press Ctrl+C to copy";
   }
 }
 
 function changed() {
   dirty = true;
-  $("save-controls").hidden = false;
+  showSaveBar();
   $("save").disabled = saving;
-  $("discard").hidden = false;
-  status("Unsaved changes");
+  status("You have unsaved changes");
 }
 
 function settingsFor(id) {
@@ -93,6 +141,8 @@ function groupedApps(entries) {
 
 function logo(app) {
   const icon = make("span", "logo");
+  icon.setAttribute("aria-hidden", "true");
+  icon.style.setProperty("--app-color", accent(app));
   if (app.group === "Custom") {
     icon.textContent = app.name.charAt(0).toUpperCase();
   } else {
@@ -113,22 +163,81 @@ function selectedSource(app) {
   return app.sources.includes("automatic") ? "automatic" : "shortcut";
 }
 
-function updateWidgetConnection(app, row) {
-  const source = selectedSource(app);
-  const automatic = source === "automatic";
-  const sampled = (automatic || source === "browser") && setup.readings[app.id]?.sampled_at;
-  const signedIn = (automatic || source === "local") && setup.cli[app.id]?.signed_in;
-  const hasKey = (automatic || source === "api") && setup.api[app.id];
-  const connected = Boolean(sampled || signedIn || hasKey);
-  const syncError = (automatic || source === "browser") && setup.readings[app.id]?.sync_error;
+const stampLabels = {
+  connected: "Connected",
+  waiting: "Waiting",
+  attention: "Needs attention",
+  shortcut: "Shortcut only",
+  disconnected: "Not connected",
+  notNeeded: "Not needed",
+};
+
+const miniStampLabels = {
+  connected: "Connected", waiting: "Waiting", attention: "Fix", shortcut: "Shortcut",
+  now: "Now", next: "Next", later: "Later", off: "Off",
+};
+
+const methodNames = {
+  browser: "Chrome", local: "terminal sign-in", api: "API key", file: "local usage file", shortcut: "shortcut",
+};
+
+function activeSource(app) {
+  const chosen = selectedSource(app);
+  if (chosen !== "automatic") return chosen;
+  const reading = setup.readings[app.id];
+  if (app.id === "claude" && !reading?.sync_error && setup.preview.browser.claude?.current) return "browser";
+  if (setup.cli[app.id]?.signed_in) return "local";
+  if (app.sources.includes("browser")) return "browser";
+  if (app.sources.includes("api")) return "api";
+  return "shortcut";
+}
+
+function appConnection(app) {
+  const source = activeSource(app);
+  const reading = setup.preview[source]?.[app.id];
+  if (source === "browser") {
+    const browser = setup.readings[app.id];
+    if (browser?.sync_error) return { state: "attention", note: browser.sync_error };
+    if (extensionState === "outdated") return { state: "attention", note: "Reload Halo’s Chrome extension" };
+    if (browser?.sampled_at) return { state: "connected", sampled: browser.sampled_at };
+    if (!setup.extension_present && extensionState !== "installed") {
+      return { state: "attention", note: "Chrome extension folder missing" };
+    }
+  }
+  if (source === "local" && setup.cli[app.id]?.signed_in) return { state: "connected", note: "Using your terminal sign-in" };
+  if (source === "api" && setup.api[app.id]) return { state: "connected", note: "Using your API key" };
+  if (source === "file" && setup.files[app.id]) {
+    return { state: "connected", note: "Reading a local usage file", sampled: reading?.sampled_at };
+  }
+  if (source === "shortcut") return { state: "shortcut", note: "Opens the app" };
+  if (selectedSource(app) !== "automatic") {
+    const waitingFor = { browser: "the first Chrome reading", local: "your terminal sign-in", api: "an API key", file: "a usage file" };
+    return { state: "waiting", note: "Waiting for " + waitingFor[source] };
+  }
+  return { state: "disconnected", note: "Ready to set up" };
+}
+
+function stamp(node, state, animate = false, labels = stampLabels) {
+  if (node.dataset.state === state) return;
+  const landing = animate && node.dataset.state && state === "connected";
+  node.classList.toggle("landing", Boolean(landing));
+  node.dataset.state = state;
+  node.textContent = labels[state];
+}
+
+function updateMiniPass(app, row, progress, animate = false) {
+  const { state, note, sampled } = appConnection(app);
+  const position = progress.get(app.id);
+  const displayed = state === "disconnected" ? position.state : state;
+  const text = sampled ? "Updated " + readingAge(sampled) : state === "disconnected" ? "Step " + position.step : note;
   const status = row.querySelector(".app-source");
-  const text = syncError || (sampled ? "Connected · updated " + readingAge(sampled)
-    : connected ? "Connected" : source === "shortcut" ? "Shortcut" : "Not connected");
   if (status.textContent !== text) status.textContent = text;
-  status.dataset.recent = String(connected && !syncError);
-  status.classList.toggle("extension-warning", Boolean(syncError));
+  status.dataset.state = displayed;
   status.title = lastReading(sampled);
-  row.querySelector(".widget-connect").hidden = connected && !syncError;
+  const badge = row.querySelector(".stamp");
+  stamp(badge, displayed, animate, miniStampLabels);
+  const connect = row.querySelector(".widget-connect");
+  if (connect) connect.hidden = state === "connected" || state === "shortcut";
 }
 
 function readingAge(seconds) {
@@ -143,23 +252,89 @@ function readingAge(seconds) {
 function updatePreview() {
   const pill = $("preview-pill");
   pill.className = "preview-pill " + prefs.layout;
+  const hover = $("preview-hover");
+  const focused = pill.contains(document.activeElement) ? document.activeElement.dataset.app : undefined;
+  hover.hidden = true;
   pill.replaceChildren();
-  const all = new Map([...catalog, ...choicesForCustom()].map(app => [app.id, app]));
-  for (const id of prefs.visible) {
-    const app = all.get(id);
-    if (!app) continue;
-    const tile = make("div", "preview-tile");
-    tile.dataset.app = id;
+  const entries = visibleApps().map(app => ({ app, limits: usageLimits(app) }));
+  for (const entry of entries) {
+    const { app, limits } = entry;
+    const showDetails = () => renderPreviewHover(prefs.detail === "hovered" ? [entry] : entries);
+    const tile = button("preview-tile", "", showDetails);
+    tile.dataset.app = app.id;
     tile.title = app.name;
+    tile.setAttribute("aria-label", "Preview usage for " + app.name);
+    tile.setAttribute("aria-controls", "preview-hover");
+    tile.addEventListener("pointerenter", showDetails);
+    tile.addEventListener("focus", showDetails);
     const ring = make("span", "preview-ring");
-    ring.style.setProperty("--app-color", accent(app));
     ring.append(logo(app));
-    tile.append(ring, make("span", "preview-name", app.name));
+    const label = make("span", "preview-label");
+    label.append(make("span", "preview-name", app.name));
+    const summary = previewSummary(limits);
+    tile.dataset.hasReading = String(Boolean(summary));
+    if (summary) {
+      label.append(make("span", "preview-value", meterValue(summary)));
+      if (summary.resets_at) {
+        const reset = new Date(summary.resets_at * 1000);
+        const time = { hour: "numeric", minute: "2-digit" };
+        const soon = reset.toDateString() === new Date().toDateString();
+        const formatted = soon ? reset.toLocaleTimeString([], time)
+          : reset.toLocaleString([], { month: "short", day: "numeric", ...time });
+        label.append(make("span", "preview-value", (soon ? "Resets at " : "Resets ") + formatted));
+      }
+    }
+    tile.append(ring, label);
     pill.append(tile);
+    if (focused === app.id) tile.focus({ preventScroll: true });
   }
   if (!pill.childElementCount) pill.append(make("span", "preview-empty", "No apps on the widget"));
   const count = prefs.visible.length;
   $("visible-summary").textContent = count + (count === 1 ? " app" : " apps");
+}
+
+function usageLimits(app) {
+  return setup.preview[activeSource(app)]?.[app.id]?.limits ?? [];
+}
+
+function previewSummary(limits) {
+  const now = Date.now() / 1000;
+  const current = limits.filter(limit => !limit.resets_at || limit.resets_at > now);
+  const percents = current.filter(limit => limit.kind === "percent");
+  const weekly = percents.find(limit => limit.label === "Weekly");
+  const session = percents.find(limit => limit.session);
+  const tightest = percents.reduce((lowest, limit) => !lowest || limit.amount < lowest.amount ? limit : lowest, null);
+  if (prefs.summary === "session" && session) return session;
+  if (prefs.summary !== "tightest" && weekly) return weekly;
+  return tightest ?? current[0];
+}
+
+function meterValue(limit) {
+  if (limit.resets_at && limit.resets_at <= Date.now() / 1000) return "Waiting for an updated reading";
+  const amount = limit.amount.toLocaleString(undefined, { maximumFractionDigits: limit.kind === "percent" ? 0 : 2 });
+  if (limit.kind === "percent") return amount + "% left";
+  if (limit.kind === "credits") return amount + " credits left";
+  if (limit.kind === "count") return amount + " left";
+  const money = (limit.amount / 100).toLocaleString(undefined, { style: "currency", currency: limit.currency });
+  return money + (limit.kind === "spend" ? " spent" : " left");
+}
+
+function renderPreviewHover(entries) {
+  const hover = $("preview-hover");
+  hover.replaceChildren(...entries.map(({ app, limits }) => {
+    const group = make("section", "");
+    group.append(make("strong", "", app.name));
+    const meters = make("ul", "");
+    for (const limit of limits) {
+      const row = make("li", "");
+      row.append(make("span", "", limit.label), make("span", "", meterValue(limit)));
+      if (limit.resets_at > Date.now() / 1000) row.append(make("span", "", "Resets " + lastReading(limit.resets_at)));
+      meters.append(row);
+    }
+    if (limits.length) group.append(meters);
+    return group;
+  }));
+  hover.hidden = false;
 }
 
 function field(labelText, choices, labels, current, change) {
@@ -176,7 +351,7 @@ function field(labelText, choices, labels, current, change) {
   return label;
 }
 
-function providerOptions(app, dot) {
+function providerOptions(app, mark) {
   const row = make("div", "app-extra");
   row.id = "options-" + app.id;
   const setting = prefs.providers[app.id] ?? {};
@@ -224,9 +399,9 @@ function providerOptions(app, dot) {
     if (source === "file") {
       sourceNote.textContent = "Reading file: %APPDATA%\\Halo\\usage\\" + app.id + ".json";
     } else if ((source === "api" || source === "automatic") && app.api_key) {
-      sourceNote.textContent = "Add or replace your provider key in Connect apps.";
+      sourceNote.textContent = "Add or replace your provider key in Set up.";
     } else if (source === "browser" || (source === "automatic" && app.sources.includes("browser"))) {
-      sourceNote.textContent = "Halo’s extension reads usage from your signed-in Chrome tab. See Connect apps for instructions.";
+      sourceNote.textContent = "Halo’s extension reads usage from your signed-in Chrome tab. See Set up for instructions.";
       if (source === "automatic" && app.id === "claude") sourceNote.textContent += " Halo can fall back to the local Claude Code account.";
       if (source === "automatic" && app.id === "codex") sourceNote.textContent = "Uses your Codex sign-in from the terminal first, followed by a reading from signed-in Chrome when available.";
     } else if (source === "local") {
@@ -245,7 +420,8 @@ function providerOptions(app, dot) {
   const usageField = field("Usage source", app.sources, sourceLabels, source, value => {
     settingsFor(app.id).source = value;
     describeSource(value);
-    if (view === "widget") updateWidgetConnection(app, dot.closest(".app-row"));
+    updateConnections();
+    updatePreview();
   });
   const clickField = field("Click action", actions, labels, click, value => {
     settingsFor(app.id).click = value;
@@ -273,8 +449,8 @@ function providerOptions(app, dot) {
   reset.disabled = !setting.color;
   function renderColor() {
     reset.disabled = !settingsFor(app.id).color;
-    dot.style.setProperty("--app-color", accent(app));
-    $("preview-pill").querySelector('[data-app="' + CSS.escape(app.id) + '"] .preview-ring')
+    mark.style.setProperty("--app-color", accent(app));
+    $("preview-pill").querySelector('[data-app="' + CSS.escape(app.id) + '"] .logo')
       ?.style.setProperty("--app-color", accent(app));
     changed();
   }
@@ -297,8 +473,10 @@ function providerOptions(app, dot) {
         expanded = undefined;
         changed();
         updatePreview();
-        renderApps();
-        $(view === "library" ? "add-custom" : "apps-title").focus();
+        if ($("app-options-dialog").open) $("app-options-dialog").close();
+        if (view === "setup") renderSetup(true);
+        else renderApps();
+        if (view !== "setup") $(view === "library" ? "add-custom" : "apps-title").focus();
       }),
     );
     row.append(buttons);
@@ -323,12 +501,34 @@ function moveApp(id, distance) {
   (order.disabled ? $("order-" + id + "-" + -distance) : order).focus();
 }
 
-function providerRow(app, index) {
+function connectLink(app, className) {
+  const link = make("a", className, "Connect");
+  link.href = "#view-setup";
+  link.setAttribute("aria-label", "Connect " + app.name);
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    openConnection(app.id);
+  });
+  return link;
+}
+
+function miniPass(app, row) {
+  row.classList.add("mini-pass", "surface");
+  const body = make("span", "mini-body");
+  const label = make("span", "app-label");
+  label.append(make("span", "app-name", app.name), make("span", "app-source"));
+  const mark = logo(app);
+  body.append(mark, label);
+  const stub = make("span", "mini-stub");
+  stub.append(make("span", "stamp"));
+  row.append(body, stub);
+  row.dataset.app = app.id;
+  return { body, mark };
+}
+
+function providerRow(app, index, progress) {
   const item = make("div", "app");
   const row = make("div", "app-row");
-  const dot = make("span", "color-dot");
-  dot.style.setProperty("--app-color", accent(app));
-  dot.title = "Accent color";
   const toggle = make("input", "switch");
   toggle.type = "checkbox";
   toggle.setAttribute("role", "switch");
@@ -342,57 +542,66 @@ function providerRow(app, index) {
       const neighbor = prefs.visible[index] ?? prefs.visible.at(-1);
       renderApps();
       ($("button-" + neighbor) ?? $("apps-title")).focus();
+    } else if (view === "library") {
+      updateLibraryPass(app, row);
     }
   });
-  const options = button("app-open", "Options", () => {
-    expanded = expanded === app.id ? undefined : app.id;
-    renderApps();
-    document.getElementById("button-" + app.id)?.focus();
-  });
-  options.id = "button-" + app.id;
-  options.setAttribute("aria-label", "Options for " + app.name);
-  options.setAttribute("aria-expanded", String(expanded === app.id));
-  if (expanded === app.id) options.setAttribute("aria-controls", "options-" + app.id);
-  const label = make("div", "app-label");
-  label.append(make("span", "app-name", app.name), make("span", "app-source reading-note",
-    view === "library" ? availability(app) : ""));
+
+  const { body, mark } = miniPass(app, row);
   if (view === "widget") {
-    const link = make("a", "provider-link widget-connect", "Connect");
-    link.href = "#view-setup";
-    link.setAttribute("aria-label", "Connect " + app.name);
-    link.addEventListener("click", event => {
-      event.preventDefault();
-      openConnection(app.id);
+    const options = button("quiet app-open", "Options", () => {
+      expanded = expanded === app.id ? undefined : app.id;
+      renderApps();
+      $("button-" + app.id)?.focus();
     });
-    label.append(link);
-    row.dataset.app = app.id;
-  }
-  row.append(logo(app), label, dot);
-  if (view === "library") {
-    const connect = button("app-open setup-open", "Connect", () => openConnection(app.id));
-    connect.setAttribute("aria-label", "Connect " + app.name);
-    row.append(connect);
-  }
-  row.append(options);
-  if (Number.isInteger(index)) {
-    const order = make("div", "order-buttons");
-    for (const [distance, symbol, direction, boundary] of [
-      [-1, "↑", "up", 0], [1, "↓", "down", prefs.visible.length - 1],
+    options.id = "button-" + app.id;
+    options.setAttribute("aria-label", "Options for " + app.name);
+    options.setAttribute("aria-expanded", String(expanded === app.id));
+    if (expanded === app.id) options.setAttribute("aria-controls", "options-" + app.id);
+    const controls = make("span", "widget-actions");
+    const order = make("span", "order-buttons");
+    for (const [distance, direction, boundary] of [
+      [-1, "up", 0], [1, "down", prefs.visible.length - 1],
     ]) {
-      const move = button("icon-button", symbol, () => moveApp(app.id, distance));
+      const move = button("icon-button", "", () => moveApp(app.id, distance));
+      move.append(icon(direction));
       move.id = "order-" + app.id + "-" + distance;
       move.setAttribute("aria-label", "Move " + app.name + " " + direction);
       move.title = "Move " + direction;
       move.disabled = index === boundary;
       order.append(move);
     }
-    row.append(order);
+    controls.append(options, connectLink(app, "provider-link widget-connect"), order, toggle);
+    body.append(controls);
+    updateMiniPass(app, row, progress);
+  } else {
+    row.classList.add("library-pass");
+    body.append(toggle, make("span", "library-action"));
+    updateLibraryPass(app, row);
   }
-  row.append(toggle);
-  if (view === "widget") updateWidgetConnection(app, row);
   item.append(row);
-  if (expanded === app.id) item.append(providerOptions(app, dot));
+  if (view === "widget" && expanded === app.id) item.append(providerOptions(app, mark));
   return item;
+}
+
+function updateLibraryPass(app, row, animate = false) {
+  const { state } = appConnection(app);
+  const connected = state === "connected";
+  const source = activeSource(app);
+  const status = row.querySelector(".app-source");
+  const visible = prefs.visible.includes(app.id);
+  const text = connected || visible && state === "shortcut" ? capitalize(methodNames[source]) : availability(app);
+  if (status.textContent !== text) status.textContent = text;
+  stamp(row.querySelector(".stamp"), !visible ? "off" : state === "disconnected" ? "waiting" : state, animate, miniStampLabels);
+  const action = row.querySelector(".library-action");
+  if (action.dataset.connected === String(connected)) return;
+  action.dataset.connected = String(connected);
+  const options = connected ? button("quiet app-open", "Options", () => openAppOptions(app.id))
+    : connectLink(app, "provider-link setup-open");
+  if (connected) options.setAttribute("aria-label", "Options for " + app.name);
+  const focused = action.contains(document.activeElement);
+  action.replaceChildren(options);
+  if (focused) options.focus({ preventScroll: true });
 }
 
 function isShortcutOnly(app) {
@@ -400,29 +609,34 @@ function isShortcutOnly(app) {
 }
 
 function availability(app) {
-  if (app.sources.includes("local")) return "Tracks usage through a terminal sign-in or Chrome";
-  if (app.sources.includes("browser")) return "Tracks usage with the Chrome extension";
-  if (app.sources.includes("api")) return "Reads usage with an API key";
-  return "Shortcut only";
+  const methods = ["browser", "local", "api"].filter(source => app.sources.includes(source)).map(source => methodNames[source]);
+  if (!methods.length) return "Shortcut or local usage file";
+  return capitalize(new Intl.ListFormat("en", { type: "disjunction" }).format(methods));
+}
+
+function capitalize(text) {
+  return text[0].toUpperCase() + text.slice(1);
 }
 
 function renderApps() {
   const all = [...catalog, ...choicesForCustom()];
   if (view === "widget") {
     const list = $("widget-list");
-    const apps = new Map(all.map(app => [app.id, app]));
-    const entries = prefs.visible.map(id => apps.get(id));
+    const entries = visibleApps(all);
     list.replaceChildren();
     if (!entries.length) {
-      list.append(make("p", "empty", "Your widget is empty. Turn on an app in the App library to get started."));
+      list.append(make("p", "empty", "Your widget is empty. Turn on an app in Apps to get started."));
       return;
     }
     const rows = make("div", "group widget-group");
-    rows.append(...entries.map(providerRow));
+    const legs = setupLegs(entries);
+    const progress = miniProgress(legs, currentRailLeg(legs));
+    rows.append(...entries.map((app, index) => providerRow(app, index, progress)));
     list.append(rows);
     return;
   }
   const query = $("search").value.trim().toLowerCase();
+  $("clear-search").hidden = !$("search").value;
   const entries = all.filter(app =>
     (!query || app.name.toLowerCase().includes(query) || app.id.includes(query)),
   );
@@ -432,7 +646,7 @@ function renderApps() {
     if (!apps.length) continue;
     const rows = make("div", "group");
     rows.append(...apps.map(app => providerRow(app)));
-    list.append(make("h3", "section-title", group), rows);
+    list.append(make("h2", "section-title", group), rows);
   }
   if (!entries.length) list.append(make("p", "empty", "No apps match your search."));
 }
@@ -442,28 +656,52 @@ function lastReading(seconds) {
   return new Date(seconds * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
 }
 
-function openConnection(id) {
-  setupApp = id;
+function openConnection(leg, focus = true) {
+  if (saving) return;
+  pickedLeg = leg;
+  clearTimeout(advanceSetup);
+  advanceSetup = undefined;
   $("setup-result").textContent = "";
-  switchView("setup");
+  if (view === "setup") {
+    renderSetup();
+    if (focus) $("setup-title").focus();
+    void checkConnection();
+  } else {
+    switchView("setup", focus);
+  }
 }
 
-function connectionCard(title, description) {
+function connectionCard(title) {
   const card = make("section", "setup-method");
-  card.append(make("h3", "", title), make("p", "hint", description));
+  card.append(make("h3", "", title));
   return card;
 }
 
 function connectionLink(label, url) {
   const link = make("a", "provider-link", label);
+  link.append(icon("external"));
   link.href = url;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   return link;
 }
 
-function connectionButton(label, app, method, secondary = false) {
-  return button(secondary ? "secondary" : "primary", label, () => connectApp(app, method));
+function connectionButton(label, app, method, className = "primary step-action") {
+  return button(className, label, () => connectApp(app, method));
+}
+
+function steps(...items) {
+  const list = make("ol", "setup-steps");
+  list.append(...items.map(item => make("li", "", item)));
+  return list;
+}
+
+function disclosure(label, className = "") {
+  const box = make("details", className);
+  const summary = make("summary", "");
+  summary.append(icon("chevron"), document.createTextNode(label));
+  box.append(summary);
+  return box;
 }
 
 function extensionVersion(value) {
@@ -482,13 +720,13 @@ function isOlderVersion(current, bundled) {
 }
 
 async function checkCurrentChromeProfile() {
-  if (view !== "setup" || probingExtension) return;
+  if (probingExtension) return;
   probingExtension = true;
   const runtime = globalThis.chrome?.runtime;
-  extensionProfile = null;
+  let profile = null;
   if (typeof runtime?.sendMessage === "function") {
     for (const id of setup.extension_ids ?? []) {
-      extensionProfile = await new Promise(resolve => {
+      profile = await new Promise(resolve => {
         const timer = setTimeout(() => resolve(null), 2000);
         try {
           runtime.sendMessage(id, { type: "halo-settings-check" }, reply => {
@@ -500,17 +738,17 @@ async function checkCurrentChromeProfile() {
           resolve(null);
         }
       });
-      if (extensionProfile) break;
+      if (profile) break;
     }
   }
+  extensionProfile = profile;
   probingExtension = false;
-  if (view === "setup") renderSetup();
+  updateConnections();
 }
 
-function renderInstructions() {
+function renderPicker(entries) {
   const select = $("setup-app");
   select.replaceChildren(new Option("Choose an app…", ""));
-  const entries = [...catalog, ...choicesForCustom()];
   for (const [group, options] of groupedApps(entries)) {
     if (!options.length) continue;
     const section = document.createElement("optgroup");
@@ -520,44 +758,36 @@ function renderInstructions() {
     }
     select.append(section);
   }
-  const app = entries.find(item => item.id === setupApp);
-  select.value = app?.id ?? "";
+}
+
+function renderInstructions(app) {
   const box = $("app-instructions");
   box.replaceChildren();
-  if (!app) {
-    box.append(make("p", "hint", "Start with the AI you use. Halo will show how to add that app."));
-    return;
-  }
+  if (!app) return;
+
   const shortcut = isShortcutOnly(app);
   if (!shortcut && !prefs.visible.includes(app.id)) {
-    box.append(make("p", "hint", "Starting tracking adds " + app.name + " to your widget."));
+    box.append(make("p", "hint", "Connecting adds " + app.name + " to your widget."));
   }
 
   const reading = setup.readings[app.id];
   const cli = setup.cli[app.id];
   const cliName = app.id === "claude" ? "Claude Code" : "Codex";
-  if (reading && cli) {
-    const chatName = app.id === "claude" ? "Claude" : "ChatGPT";
-    box.append(make("p", "hint", "Use " + chatName + " in the browser or desktop app? Use Chrome. Use " + cliName +
-      " in a terminal? Sign in with " + cliName + ". You can use this method without the extension."));
-  }
+  const methods = new Map();
+  const more = make("div", "more-methods");
+  more.append(make("h3", "", "More ways to connect"));
   if (reading) {
-    const site = app.id === "codex" ? "Codex usage" : app.name;
-    const description = app.id === "perplexity"
-      ? "Use your Perplexity account in Chrome to read the limits available on its website. You can keep working in Comet or the desktop app."
-      : "Sign in to " + app.name + " in Chrome. The Halo extension reads usage from that page and sends it to your widget.";
-    const card = connectionCard("Use Chrome", description);
-    if (cli) card.firstElementChild.append(make("span", "method-recommended", "Recommended"));
-    const install = button("primary", "Show extension install steps", () => {
-      const extension = $("setup-chrome");
-      extension.open = true;
-      extension.querySelector("summary").focus({ preventScroll: true });
-      extension.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-    });
+    const site = app.id === "codex" ? "ChatGPT usage" : app.name;
+    const card = connectionCard("Use Chrome");
+    const continueUsing = app.id === "perplexity" ? " You can keep working in Comet or the desktop app." : "";
+    card.append(steps("Open " + site + " in Chrome and sign in if needed.",
+      "Keep the tab open while Halo reads your usage." + continueUsing));
+    const install = button("primary step-action", "Show extension install steps", () => openConnection(chromeLeg));
     install.id = "show-extension-steps";
-    const reload = button("primary", "Copy address", () => copyAddress($("chrome-address")));
+    const reload = button("primary step-action", "Copy address", () => copyAddress($("chrome-address")));
     reload.id = "copy-extension-address";
-    const open = connectionButton("Open " + site + " in Chrome", app, "browser", true);
+    reload.prepend(icon("copy"));
+    const open = connectionButton("Open " + site + " in Chrome", app, "browser");
     open.id = "open-usage-chrome";
     const state = make("p", "reading-note");
     state.id = "browser-reading";
@@ -572,7 +802,7 @@ function renderInstructions() {
     address.hidden = true;
     address.value = reading.url;
     address.setAttribute("aria-label", "Usage page address");
-    const copy = button("secondary", "Copy usage page", async () => {
+    const copy = button("quiet copy-usage", "Copy usage page", async () => {
       try {
         await navigator.clipboard.writeText(address.value);
         $("setup-result").textContent = "Usage page copied. Paste it in the Chrome window where you installed Halo’s extension.";
@@ -582,27 +812,31 @@ function renderInstructions() {
         address.select();
       }
     });
+    copy.prepend(icon("copy"));
     actions.append(install, reload, open, copy);
     card.append(state, syncNote, actions, address);
-    box.append(card);
+    methods.set("browser", card);
   }
 
   if (cli) {
-    const card = connectionCard("Use " + cliName + " in a terminal", "Sign in with the same account you use in the desktop app. Halo reads usage through your command-line (terminal) sign-in.");
+    const card = connectionCard("Use " + cliName + " in a terminal");
+    card.append(steps("Sign in with the same account you use in the desktop app.",
+      "Come back and choose Check connection so Halo can find your terminal sign-in."));
     const state = make("p", "reading-note");
     state.id = "cli-reading";
     const actions = make("div", "setup-actions");
-    const connect = connectionButton("Open " + cliName + " sign-in", app, "local", Boolean(reading));
+    const connect = connectionButton("Open " + cliName + " sign-in", app, "local");
     connect.id = "cli-connect";
     const install = app.id === "claude" ? "https://code.claude.com/docs/en/setup" : "https://learn.chatgpt.com/docs/cli";
     actions.append(connect, connectionLink("Install " + cliName, install), make("code", "", cli.command));
     card.append(state, actions);
-    box.append(card);
+    methods.set("local", card);
   }
 
   if (app.api_key) {
-    const card = connectionCard("Connect " + app.name,
-      (app.api_note || "Get an API key from your provider account and paste it here.") + " Windows protects the key on this PC.");
+    const card = connectionCard("Use an API key");
+    card.append(steps(app.api_note || "Get an API key from your provider account.",
+      "Paste it below. Windows protects the key on this PC."));
     const state = make("p", "reading-note");
     state.id = "api-reading";
     const form = make("form", "setup-key");
@@ -630,7 +864,7 @@ function renderInstructions() {
     }
     const actions = make("div", "setup-actions");
     if (app.key_page || app.url) actions.append(connectionLink("Get an API key", app.key_page || app.url));
-    const connect = make("button", "primary", "Connect with API key");
+    const connect = make("button", "primary step-action", "Connect with API key");
     connect.type = "submit";
     actions.append(connect);
     form.append(actions);
@@ -642,27 +876,38 @@ function renderInstructions() {
       }
     });
     card.append(state, form);
-    box.append(card);
+    if (reading || cli) {
+      connect.classList.replace("primary", "secondary");
+      connect.classList.remove("step-action");
+      const extra = disclosure("Use an API key");
+      extra.append(card);
+      more.append(extra);
+    } else {
+      methods.set("api", card);
+    }
   }
 
   if (app.related_api) {
     const service = catalog.find(item => item.id === app.related_api);
     if (service) {
-      const card = connectionCard("Developer API usage", "Only if you pay for API usage separately. You can display it alongside " + app.name + ".");
-      card.append(button("secondary", "Set up " + service.name, () => openConnection(service.id)));
-      box.append(card);
+      const extra = disclosure("Developer API usage");
+      extra.append(make("p", "hint", "Only if you pay for API usage separately. You can display it alongside " + app.name + "."),
+        button("quiet", "Set up " + service.name, () => openConnection(service.id)));
+      more.append(extra);
     }
   }
 
   if (shortcut) {
-    const card = connectionCard("Shortcut only", "Halo can't read usage for " + app.name +
-      " yet. It will show as a shortcut you can click to open " + app.name +
-      ". If you can export usage, use a local usage file.");
-    card.append(connectionButton("Add shortcut", app, "shortcut"));
-    box.append(card);
+    const card = connectionCard("Open " + app.name + " from the widget");
+    card.append(steps("Add the shortcut to your widget.", "Click the app’s icon to open its website."),
+      make("p", "hint", "Halo can't read usage for " + app.name +
+        " yet. It will show as a shortcut you can click to open " + app.name +
+        ". If you can export usage, use a local usage file."),
+      connectionButton("Add shortcut", app, "shortcut"));
+    methods.set("shortcut", card);
   }
 
-  const manual = make("details", "setup-manual");
+  const manual = disclosure("Use a local usage file", "setup-manual");
   const file = make("p", "hint", "A local script or a usage exporter can write the latest readings to ");
   file.append(make("code", "", "%APPDATA%\\Halo\\usage\\" + app.id + ".json"), ".");
   const input = make("input", "");
@@ -689,48 +934,292 @@ function renderInstructions() {
     if (await connectApp(app, "file", undefined, undefined, reading)) input.value = "";
   });
   const actions = make("div", "setup-actions");
-  actions.append(importReading, connectionButton("Use the script’s file", app, "file", true));
-  manual.append(make("summary", "", "Use a local usage file"), file,
+  actions.append(importReading, connectionButton("Use the script’s file", app, "file", "secondary"));
+  manual.append(file,
     make("pre", "usage-example", JSON.stringify({ limits: [{ label: "Weekly", used_percent: 25 }] }, null, 2)),
     fileLabel, actions);
-  box.append(manual);
+  more.append(manual);
 
-  if (reading || cli || app.api_key) {
-    box.append(button("secondary", "Check connection", () => checkConnection(true)));
+  box.append(...methods.values());
+  const alternate = $("pass-alternate");
+  let activeMethod;
+  const source = selectedSource(app);
+  manual.open = source === "file";
+  manual.addEventListener("toggle", () => {
+    if (manual.isConnected) renderPassFields(app, manual.open ? "file" : activeMethod);
+  });
+  function showMethod(method) {
+    activeMethod = method;
+    for (const [key, card] of methods) card.hidden = key !== method;
+    if (reading && cli) {
+      const terminal = app.id === "claude" ? "Use Claude Code instead" : "Use the Codex terminal instead";
+      alternate.textContent = method === "browser" ? terminal : "Use Chrome instead";
+    }
+    renderPassFields(app, manual.open ? "file" : method);
   }
+  if (reading && cli) {
+    alternate.hidden = false;
+    alternate.onclick = () => {
+      manual.open = false;
+      showMethod(activeMethod === "browser" ? "local" : "browser");
+    };
+  }
+  box.append(more);
+  const preferred = activeSource(app);
+  showMethod(methods.has(preferred) ? preferred : methods.keys().next().value);
 }
 
-function renderSetupView() {
-  renderInstructions();
-  renderSetup();
-  void checkConnection();
+function extensionConnection() {
+  if (extensionState === "outdated") return { state: "attention" };
+  if (!setup.extension_present) return { state: "attention" };
+  if (extensionState === "installed") return { state: "connected", note: "Detected in this Chrome profile" };
+  if (Object.values(setup.readings).some(reading => reading.sampled_at)) {
+    return { state: "connected", note: "A reading arrived from Chrome" };
+  }
+  return { state: "disconnected" };
 }
 
-function renderSetup() {
+function appName(app) {
+  return app.id === "codex" ? "ChatGPT" : app.name;
+}
+
+const knownMeters = {
+  codex: "5-hour and weekly limits", claude: "5-hour and weekly limits", gemini: "5-hour and weekly limits",
+  perplexity: "Remaining searches", cursor: "Included usage", muse: "Weekly limit and extra tokens",
+  grok: "Chat, image, video and voice limits", "le-chat": "Message and research limits", kimi: "Membership credits",
+  "openai-api": "Monthly API spend", "anthropic-api": "Monthly API spend", "ideogram-api": "Monthly API spend",
+  "runway-api": "Credit balance", "luma-api": "Credit balance", "stability-api": "Credit balance",
+  "fal-api": "Credit balance", "bfl-api": "Credit balance", "recraft-api": "Credit balance",
+  "vercel-ai-gateway": "Credit balance and lifetime spend", "tavily-api": "Included credits", "firecrawl-api": "Remaining credits",
+  "xai-api": "Prepaid balance", "deepseek-api": "Prepaid balance", "openrouter-key": "Budget and monthly spend",
+  "elicit-api": "Research usage and reset time", "context7-api": "Included requests and extra costs",
+  openrouter: "Credit balance", elevenlabs: "Subscription credits", poe: "Available points",
+  "kimi-code": "Coding plan limits", zai: "Coding plan limits", minimax: "Coding plan limits",
+};
+
+function renderPassFields(app, method) {
+  let values;
+  if (app) {
+    const limits = knownMeters[app.id] || "Available usage limits";
+    const fields = {
+      browser: ["Chrome", limits, "This PC only"],
+      local: ["Your terminal sign-in", limits, "This PC only"],
+      api: ["Your provider’s API", knownMeters[app.id] || "Available usage and spend", "Key on this PC"],
+      file: ["Local usage file", "Limits in your file", "This PC only"],
+      shortcut: ["App website", "A shortcut", "Your widget"],
+    };
+    values = fields[method];
+  } else if (shownLeg === chromeLeg) {
+    values = ["Chrome", "Usage from signed-in apps", "This PC only"];
+  }
+  $("pass-fields").replaceChildren(...(values ?? []).map((value, index) => {
+    const field = make("div", "");
+    field.append(make("dt", "field-name", ["Reads from", "Shows", "Stays on"][index]), make("dd", "", value));
+    return field;
+  }));
+}
+
+function visibleApps(entries = [...catalog, ...choicesForCustom()]) {
+  const byId = new Map(entries.map(app => [app.id, app]));
+  return prefs.visible.map(id => byId.get(id)).filter(Boolean);
+}
+
+function setupLegs(apps) {
+  const extension = apps.some(app => activeSource(app) === "browser") ? extensionConnection()
+    : { state: "notNeeded", note: "Your apps connect without Chrome." };
+  const legs = [{
+    id: chromeLeg, name: "Chrome extension", connection: extension,
+    done: extension.state === "connected" || extension.state === "notNeeded",
+  }];
+  for (const app of apps) {
+    const { state } = appConnection(app);
+    legs.push({ id: app.id, name: appName(app), done: state === "connected" || state === "shortcut", shortcut: state === "shortcut" });
+  }
+  legs.push({ id: doneLeg, name: "Done", done: legs.every(leg => leg.done) });
+  return legs;
+}
+
+function currentRailLeg(legs) {
+  return legs.some(leg => leg.id === pickedLeg) ? pickedLeg : legs.find(leg => !leg.done)?.id ?? doneLeg;
+}
+
+function miniProgress(legs, currentLeg) {
+  const next = legs.slice(legs.findIndex(leg => leg.id === currentLeg) + 1).find(leg => !leg.done)?.id;
+  return new Map(legs.map((leg, index) => [leg.id, {
+    step: index + 1, state: leg.id === currentLeg ? "now" : leg.id === next ? "next" : "later",
+  }]));
+}
+
+function updateRailEdges() {
+  const rail = $("itinerary");
+  const wrap = $("itinerary-wrap");
+  wrap.dataset.moreLeft = String(rail.scrollLeft > 1);
+  wrap.dataset.moreRight = String(rail.scrollLeft < rail.scrollWidth - rail.clientWidth - 1);
+}
+
+function bringCurrentLegIntoView() {
+  const rail = $("itinerary");
+  const current = rail.querySelector("[aria-current]");
+  if (current && rail.scrollWidth > rail.clientWidth) {
+    const left = current.getBoundingClientRect().left;
+    const lastLabel = (current.nextElementSibling ?? current).querySelector(".leg-name");
+    const viewport = rail.getBoundingClientRect();
+    const inset = parseFloat(getComputedStyle(rail).scrollPaddingLeft);
+    const visibleLeft = viewport.left + (rail.scrollLeft > 1 ? inset : 0);
+    const canScrollRight = rail.scrollLeft < rail.scrollWidth - rail.clientWidth - 1;
+    const visibleRight = viewport.right - (canScrollRight ? inset : 0);
+    if (left < visibleLeft - 1 || lastLabel.getBoundingClientRect().right > visibleRight + 1) {
+      rail.scrollLeft += left - viewport.left - inset;
+    }
+  }
+  updateRailEdges();
+}
+
+function renderRail(legs, currentLeg, progress, rebuild) {
+  const rail = $("itinerary");
+  const previous = rail.querySelector("[aria-current]");
+  if (legs.length !== railLegs.length || legs.some((leg, i) => leg.id !== railLegs[i].id || leg.name !== railLegs[i].name)) {
+    railLegs = legs;
+    rail.replaceChildren(...legs.map(leg => {
+      const control = button("leg", "", () => openConnection(leg.id));
+      control.append(make("span", "leg-dot"), make("span", "rail-caption"), make("span", "leg-name", leg.name));
+      return control;
+    }));
+  }
+  legs.forEach((leg, i) => {
+    const control = rail.children[i];
+    const current = leg.id === currentLeg;
+    control.dataset.done = String(leg.done);
+    control.dataset.current = String(current && !leg.done);
+    if (current) control.setAttribute("aria-current", "step");
+    else control.removeAttribute("aria-current");
+    const step = leg.id === doneLeg ? "Finish" : "Step " + (i + 1);
+    const suffix = leg.connection?.state === "notNeeded" ? "Not needed" : leg.shortcut ? "Shortcut"
+      : current && !leg.done ? "Now" : leg.done ? "Done" : progress.get(leg.id).state === "next" ? "Next" : "";
+    const caption = suffix ? step + " · " + suffix : step;
+    if (control.children[1].textContent !== caption) control.children[1].textContent = caption;
+  });
+  if (rebuild || previous !== rail.querySelector("[aria-current]")) bringCurrentLegIntoView();
+  else updateRailEdges();
+}
+
+function renderAside(apps, progress, rebuild) {
+  const list = $("setup-app-list");
+  if (rebuild || apps.length !== asideApps.length || apps.some((app, i) => app.id !== asideApps[i])) {
+    asideApps = apps.map(app => app.id);
+    list.replaceChildren(...apps.map(app => {
+      const control = button("", "", () => openConnection(app.id));
+      miniPass(app, control);
+      return control;
+    }));
+  }
+  apps.forEach((app, i) => {
+    const row = list.children[i];
+    row.querySelector(".logo").style.setProperty("--app-color", accent(app));
+    updateMiniPass(app, row, progress, true);
+  });
+}
+
+function renderSetup(rebuild = false) {
+  const entries = [...catalog, ...choicesForCustom()];
+  const byId = new Map(entries.map(app => [app.id, app]));
+  const visible = visibleApps(entries);
+  const legs = setupLegs(visible);
+  const allDone = legs.at(-1).done;
+  if (typeof pickedLeg === "string" && !byId.has(pickedLeg)) pickedLeg = undefined;
+  const current = currentRailLeg(legs);
+  const wanted = pickedLeg ?? current;
+  const oldApp = byId.get(shownLeg);
+  const oldState = oldApp && appConnection(oldApp).state;
+  const badge = $("pass-stamp");
+  // Let the current app show its first connected stamp before moving on.
+  if (!rebuild && !pickedLeg && shownLeg !== wanted && oldState === "connected" &&
+      badge.dataset.state !== "connected" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    advanceSetup = setTimeout(() => {
+      advanceSetup = undefined;
+      if (view === "setup") renderSetup();
+    }, 400);
+  }
+  const leg = advanceSetup === undefined ? wanted : shownLeg;
+  const changedLeg = shownLeg !== leg;
+  const currentRail = legs.some(item => item.id === leg) ? leg : current;
+  const progress = miniProgress(legs, currentRail);
+  renderRail(legs, currentRail, progress, rebuild);
+  renderAside(visible, progress, rebuild);
+  const app = byId.get(leg);
+  const chrome = leg === chromeLeg;
+  const finished = leg === doneLeg;
+  const connection = app ? appConnection(app) : chrome ? legs[0].connection : { state: allDone ? "connected" : "waiting" };
+  const onPass = $("setup-title").closest("section").contains(document.activeElement);
+  const restoreFocus = changedLeg && onPass && document.activeElement !== $("setup-app");
+  if (rebuild) renderPicker(entries);
+  if (changedLeg || rebuild) {
+    badge.classList.remove("landing");
+    shownLeg = leg;
+    setupApp = app?.id ?? "";
+    $("setup-result").textContent = "";
+    const mark = app ? logo(app) : make("span", "logo");
+    if (!app) mark.append(icon(chrome ? "browser" : "check"));
+    $("pass-mark").replaceChildren(mark);
+    $("pass-name").textContent = app?.name ?? (chrome ? "Chrome extension" : allDone ? "Setup complete" : "Finish setup");
+    const alternate = $("pass-alternate");
+    alternate.hidden = !chrome;
+    alternate.onclick = chrome ? () => openConnection(prefs.visible[0] ?? doneLeg) : null;
+    if (chrome) alternate.textContent = "My apps don't use Chrome";
+    renderInstructions(app);
+    if (!app) renderPassFields();
+  }
+  if ($("setup-app").value !== setupApp) $("setup-app").value = setupApp;
+  $("setup-title").textContent = app ? "Connect " + appName(app) : chrome ? "Add the Chrome extension" : allDone ? "You're all set" : "Finish setup";
+  $("first-run-welcome").hidden = !firstRun;
+  $("setup-guidance").textContent = app
+    ? isShortcutOnly(app) ? "Open this app straight from your widget."
+      : setup.readings[app.id] ? "Halo can read usage from the page where you’re already signed in."
+        : "Connect your account to see usage on the widget."
+    : chrome ? "Add it once in the Chrome profile where you sign in to your apps."
+      : allDone ? "Your widget is ready. You can connect more apps or change what it shows any time."
+        : "Choose an unfinished step above to finish setting up your widget.";
+  if (finished) $("pass-name").textContent = allDone ? "Setup complete" : "Finish setup";
+  $("setup-chrome").hidden = !chrome;
+  $("app-instructions").hidden = !app;
+  $("setup-done").hidden = !finished;
+  $("pass-status").textContent = connection.sampled ? "Updated " + readingAge(connection.sampled) : connection.note ?? "";
+  $("auto-check").hidden = finished;
+  $("check-connection").hidden = finished;
+  const options = $("setup-options");
+  options.hidden = !app;
+  if (app) options.setAttribute("aria-label", "Options for " + app.name);
+  badge.closest(".pass").dataset.current = String(leg === currentRail && !finished && !legs.find(item => item.id === leg).done);
+  stamp(badge, connection.state, Boolean(app && !changedLeg && !rebuild));
+  renderMethodStatus();
+  if (restoreFocus) $("setup-title").focus();
+}
+
+function updateExtensionState() {
   const version = extensionVersion(extensionProfile?.version) ?? extensionVersion(setup.chrome_version);
   const bundled = extensionVersion(setup.bundled_extension_version);
   const outdated = extensionProfile !== undefined && version !== null && bundled !== null && isOlderVersion(version, bundled);
   const isChrome = /Chrome\//.test(navigator.userAgent) && !/(Edg|OPR)\//.test(navigator.userAgent);
-  let next = "checking";
-  if (extensionProfile === null && !isChrome) next = "other-browser";
-  else if (outdated) next = "outdated";
-  else if (extensionProfile) next = "installed";
-  else if (extensionProfile === null) next = "missing";
-  if (extensionState !== next) {
-    extensionState = next;
-    $("setup-chrome").open = next !== "installed";
-  }
+  if (extensionProfile === null && !isChrome) extensionState = "other-browser";
+  else if (outdated) extensionState = "outdated";
+  else if (extensionProfile) extensionState = "installed";
+  else extensionState = extensionProfile === null ? "missing" : "checking";
 
-  const installed = extensionState === "installed";
   const warning = outdated ? "Your Halo extension is out of date (" + version + "; this Halo includes " + bundled +
     "). Open chrome://extensions and click Reload on Halo." : "";
-  const outdatedNote = $("extension-outdated");
-  outdatedNote.hidden = !outdated;
-  if (outdatedNote.textContent !== warning) outdatedNote.textContent = warning;
-  $("extension-installed").hidden = !installed;
+  const note = $("extension-outdated");
+  note.hidden = !outdated;
+  if (note.textContent !== warning) note.textContent = warning;
+  $("extension-installed").hidden = extensionState !== "installed";
   $("extension-folder").value = setup.extension_folder ?? "";
   $("copy-folder").disabled = !setup.extension_present;
   $("extension-missing").hidden = setup.extension_present;
+}
+
+function renderMethodStatus() {
+  const outdated = extensionState === "outdated";
+  const warning = $("extension-outdated").textContent;
+  const installed = extensionState === "installed";
   const browser = $("browser-reading");
   if (browser) {
     const syncError = setup.readings[setupApp]?.sync_error;
@@ -752,20 +1241,23 @@ function renderSetup() {
     note.hidden = !syncError;
     $("show-extension-steps").hidden = installed || outdated;
     $("copy-extension-address").hidden = !outdated;
-    $("open-usage-chrome").className = installed ? "primary" : "secondary";
+    $("open-usage-chrome").className = installed ? "primary step-action" : "secondary";
   }
   const cli = $("cli-reading");
   if (cli) {
     const ready = setup.cli[setupApp]?.signed_in;
-    cli.textContent = ready ? "Saved terminal sign-in found." : "Halo is waiting for you to sign in through the terminal.";
+    const label = ready ? "Saved terminal sign-in found." : "Halo is waiting for you to sign in through the terminal.";
+    if (cli.textContent !== label) cli.textContent = label;
     cli.dataset.recent = String(Boolean(ready));
     const name = setupApp === "claude" ? "Claude Code" : "Codex";
-    $("cli-connect").textContent = ready ? "Use my " + name + " sign-in" : "Open " + name + " sign-in";
+    const action = ready ? "Use my " + name + " sign-in" : "Open " + name + " sign-in";
+    if ($("cli-connect").textContent !== action) $("cli-connect").textContent = action;
   }
   const api = $("api-reading");
   if (api) {
     const ready = setup.api[setupApp];
-    api.textContent = ready ? "API key available to Halo." : "Halo is waiting for the API key.";
+    const label = ready ? "API key available to Halo." : "Halo is waiting for the API key.";
+    if (api.textContent !== label) api.textContent = label;
     api.dataset.recent = String(Boolean(ready));
   }
 }
@@ -780,23 +1272,39 @@ function renderUpdateBanner() {
   }
 }
 
-async function checkConnection(refresh = false) {
+function updateConnections() {
+  updateExtensionState();
+  if (view === "setup") renderSetup();
+  if (view === "widget") {
+    const apps = visibleApps();
+    const legs = setupLegs(apps);
+    const progress = miniProgress(legs, currentRailLeg(legs));
+    for (const app of apps) {
+      const row = $("widget-list").querySelector('[data-app="' + CSS.escape(app.id) + '"]');
+      if (row) updateMiniPass(app, row, progress, true);
+    }
+  } else if (view === "library") {
+    for (const app of [...catalog, ...choicesForCustom()]) {
+      const row = $("app-list").querySelector('[data-app="' + CSS.escape(app.id) + '"]');
+      if (row) updateLibraryPass(app, row, true);
+    }
+  }
+}
+
+async function checkConnection(refresh = false, supersede = false) {
+  if (!prefs) return;
   void checkCurrentChromeProfile();
-  if (pendingConnection && !refresh) return;
-  const pending = refresh ? request("api/check-usage", { id: setupApp }) : request("api/setup");
+  if (pendingConnection && !refresh && !supersede) return;
+  const pending = refresh && setupApp ? request("api/check-usage", { id: setupApp }) : request("api/setup");
   pendingConnection = pending;
   try {
     const data = await pending;
     if (pending !== pendingConnection) return;
+    const previewChanged = JSON.stringify([setup.preview, setup.cli]) !== JSON.stringify([data.preview, data.cli]);
     setup = data;
     renderUpdateBanner();
-    if (view === "setup") renderSetup();
-    if (view === "widget") {
-      for (const app of [...catalog, ...choicesForCustom()]) {
-        const row = $("widget-list").querySelector('[data-app="' + CSS.escape(app.id) + '"]');
-        if (row) updateWidgetConnection(app, row);
-      }
-    }
+    updateConnections();
+    if (previewChanged) updatePreview();
   } catch {
     // The request already reports a closed settings page.
   } finally {
@@ -838,7 +1346,7 @@ async function connectApp(app, method, key, accountId, reading) {
     } else {
       result.textContent = app.name + " shortcut added to your widget.";
     }
-    void checkConnection();
+    void checkConnection(false, true);
     return true;
   } catch (error) {
     if (!(error instanceof SettingsClosed)) result.textContent = error.message;
@@ -852,27 +1360,44 @@ async function connectApp(app, method, key, accountId, reading) {
 }
 
 function switchView(next, focus = true) {
-  if (!prefs) return;
+  if (!prefs || saving) return;
   view = next;
-  $("save-controls").hidden = view === "setup" && !dirty;
   expanded = undefined;
+  clearTimeout(advanceSetup);
+  advanceSetup = undefined;
   $("app-list").replaceChildren();
   $("widget-list").replaceChildren();
   for (const section of ["widget", "library", "setup"]) $("view-" + section).hidden = section !== view;
+  $("itinerary-wrap").hidden = view !== "setup";
   for (const tab of document.querySelectorAll(".navigation button")) {
     if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
   if (view === "setup") {
-    renderSetupView();
+    updateExtensionState();
+    renderSetup(true);
+    void checkConnection();
   } else {
     renderApps();
-    if (view === "widget") void checkConnection();
+    if (view === "widget") updatePreview();
+    void checkConnection();
   }
   if (focus) {
     window.scrollTo(0, 0);
     $("view-" + view).querySelector("h1").focus();
   }
+}
+
+function openAppOptions(id) {
+  const app = [...catalog, ...choicesForCustom()].find(entry => entry.id === id);
+  const mark = view === "setup" ? $("pass-mark").querySelector(".logo")
+    : $("app-list").querySelector('[data-app="' + CSS.escape(id) + '"] .logo');
+  if (!app || !mark) return;
+  optionsApp = id;
+  $("app-options-title").textContent = "Options for " + app.name;
+  $("app-options-body").replaceChildren(providerOptions(app, mark));
+  const dialog = $("app-options-dialog");
+  if (!dialog.open) dialog.showModal();
 }
 
 function openCustom(id) {
@@ -913,8 +1438,10 @@ function saveCustom(event) {
   $("custom-dialog").close();
   changed();
   updatePreview();
-  renderApps();
-  document.getElementById("button-" + id)?.focus();
+  if (view === "setup") renderSetup(true);
+  else renderApps();
+  if (view === "widget") $("button-" + id)?.focus();
+  else openAppOptions(id);
 }
 
 class SettingsClosed extends Error {}
@@ -962,15 +1489,13 @@ async function save() {
     revision = data.revision;
     prefs = data.preferences;
     dirty = false;
-    $("discard").hidden = true;
-    $("save-controls").hidden = view === "setup";
+    showSaveBar();
     status("Saved to Halo");
     renderUpdateBanner();
     void checkConnection();
     updatePreview();
     if (view === "setup") {
-      renderInstructions();
-      renderSetup();
+      renderSetup(true);
     } else {
       renderApps();
     }
@@ -981,6 +1506,7 @@ async function save() {
     $("save").disabled = !dirty;
     $("discard").disabled = false;
     $("workspace").inert = false;
+    if (!dirty) document.querySelector(".navigation [aria-current]")?.focus();
   }
 }
 
@@ -1009,12 +1535,13 @@ async function load(reload = false) {
     setup = data.setup;
     dirty = false;
     $("save").disabled = true;
-    $("discard").hidden = true;
-    $("first-run-welcome").hidden = !data.first_run;
+    showSaveBar();
+    document.querySelector(".navigation").hidden = false;
+    firstRun = data.first_run;
     status(reload ? "Saved settings restored" : "");
     $("startup").checked = data.startup;
     for (const key of ["layout", "detail", "summary", "alerts"]) $(key).value = prefs[key];
-    for (const id of ["check-for-updates", "welcome-updates"]) $(id).checked = prefs.check_for_updates;
+    $("check-for-updates").checked = prefs.check_for_updates;
     renderUpdateBanner();
     $("topmost").checked = prefs.topmost;
     $("workspace").hidden = false;
@@ -1027,6 +1554,11 @@ async function load(reload = false) {
 
 $("search").addEventListener("input", () => {
   if (view === "library") renderApps();
+});
+$("clear-search").addEventListener("click", () => {
+  $("search").value = "";
+  $("search").focus();
+  renderApps();
 });
 for (const control of document.querySelectorAll("[data-view]")) {
   control.addEventListener("click", () => switchView(control.dataset.view));
@@ -1049,19 +1581,49 @@ $("alerts").addEventListener("change", event => {
   prefs.alerts = event.target.value;
   changed();
 });
-for (const id of ["check-for-updates", "welcome-updates"]) {
-  $(id).addEventListener("change", event => {
-    prefs.check_for_updates = event.target.checked;
-    for (const input of ["check-for-updates", "welcome-updates"]) $(input).checked = event.target.checked;
-    changed();
-  });
-}
-$("setup-app").addEventListener("change", event => {
-  setupApp = event.target.value;
-  $("setup-result").textContent = "";
-  renderSetupView();
-  $("setup-app").focus();
+$("check-for-updates").addEventListener("change", event => {
+  prefs.check_for_updates = event.target.checked;
+  changed();
 });
+$("add-another-app").addEventListener("click", event => {
+  const picker = $("setup-app");
+  picker.hidden = !picker.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!picker.hidden));
+  if (!picker.hidden) {
+    picker.value = "";
+    picker.focus();
+  }
+});
+$("setup-app").addEventListener("change", event => openConnection(event.target.value || undefined));
+$("check-connection").addEventListener("click", () => checkConnection(true));
+$("setup-options").addEventListener("click", () => {
+  pickedLeg = setupApp;
+  openAppOptions(setupApp);
+});
+$("close-app-options").addEventListener("click", () => $("app-options-dialog").close());
+$("app-options-dialog").addEventListener("close", () => {
+  if (view === "setup") {
+    ($("setup-options").hidden ? $("setup-title") : $("setup-options")).focus();
+  } else if (view === "library") {
+    const action = $("app-list").querySelector('[data-app="' + CSS.escape(optionsApp) + '"] .library-action > *');
+    (action ?? $("add-custom")).focus();
+  }
+  $("app-options-body").replaceChildren();
+});
+$("itinerary").addEventListener("scroll", updateRailEdges);
+window.addEventListener("resize", () => {
+  if (view === "setup") bringCurrentLegIntoView();
+});
+const previewStage = $("preview-stage");
+previewStage.addEventListener("pointerleave", () => {
+  if (!previewStage.contains(document.activeElement)) $("preview-hover").hidden = true;
+});
+previewStage.addEventListener("focusout", event => {
+  if (!previewStage.contains(event.relatedTarget) && !previewStage.matches(":hover")) $("preview-hover").hidden = true;
+});
+for (const placeholder of document.querySelectorAll("[data-icon]")) {
+  placeholder.append(icon(placeholder.dataset.icon));
+}
 $("discard").addEventListener("click", () => load(true));
 $("add-custom").addEventListener("click", () => openCustom());
 $("cancel-custom").addEventListener("click", () => $("custom-dialog").close());
@@ -1078,11 +1640,15 @@ window.addEventListener("beforeunload", event => {
 });
 function refreshPage() {
   if (!prefs || document.visibilityState !== "visible" || !document.hasFocus()) return;
-  if (view === "library") void request("api/ping").catch(() => {});
-  else void checkConnection();
+  void checkConnection();
 }
 
-setInterval(refreshPage, 30_000);
+setInterval(() => {
+  if (view === "setup") refreshPage();
+}, 5000);
+setInterval(() => {
+  if (view !== "setup") refreshPage();
+}, 30_000);
 window.addEventListener("focus", refreshPage);
 document.addEventListener("visibilitychange", refreshPage);
 void load();
