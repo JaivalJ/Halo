@@ -182,10 +182,7 @@ Browser adapter protocol references include the Cursor usage response and notes 
 
 ## Code signing policy
 
-<!-- enable once SignPath approves -->
-<!--
-Free code signing provided by SignPath.io, certificate by SignPath Foundation
--->
+Free code signing provided by SignPath.io, certificate by SignPath Foundation. (Our application is pending. Until it's approved, releases are unsigned; check the SHA-256 checksum listed on each release.)
 
 - Committers and reviewers: JaivalJ
 - Approvers: JaivalJ
