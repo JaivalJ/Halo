@@ -3,13 +3,14 @@
 use crate::preferences::{self, Preferences, Source};
 use crate::providers::{self, catalog};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::io::AsRawSocket;
 use std::process::{Child, Stdio};
 use std::ptr::null;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Networking::WinSock::{WSAPoll, WSAPOLLFD, POLLRDNORM};
 use windows_sys::Win32::System::Com::CoCreateGuid;
@@ -19,17 +20,48 @@ const MAX_HEADER: u64 = 8 * 1024;
 const MAX_BODY: usize = 64 * 1024;
 const IDLE: Duration = Duration::from_secs(120);
 const TIMEOUT: Duration = Duration::from_secs(2);
+const REOPEN_SETTINGS: u8 = 1;
+const UPDATE_LOCAL_SAMPLES: u8 = 2;
+pub const LOCAL_SAMPLE_APPS: [&str; 2] = ["claude", "codex"];
 static OPEN: Mutex<Option<Child>> = Mutex::new(None);
+static LOCAL_SAMPLE_TIMES: Mutex<[i64; 2]> = Mutex::new([0, 0]);
+static SIGNINS: LazyLock<Mutex<HashMap<String, SigninAttempt>>> = LazyLock::new(Default::default);
+
+struct SigninAttempt {
+    ticket: String,
+    child: Child,
+}
 
 pub fn open() -> io::Result<()> {
     let mut open = OPEN.lock().unwrap();
     if let Some(child) = open.as_mut() {
-        if child.try_wait()?.is_none() && child.stdin.as_mut().is_some_and(|pipe| pipe.write_all(&[1]).is_ok()) {
+        if child.try_wait()?.is_none() && child.stdin.as_mut().is_some_and(|pipe| pipe.write_all(&[REOPEN_SETTINGS]).is_ok()) {
             return Ok(());
         }
     }
-    *open = Some(crate::launch::worker("--settings-host")?.stdin(Stdio::piped()).spawn()?);
+    let mut child = crate::launch::worker("--settings-host")?.stdin(Stdio::piped()).spawn()?;
+    if let Some(pipe) = child.stdin.as_mut() {
+        send_local_samples(pipe, *LOCAL_SAMPLE_TIMES.lock().unwrap())?;
+    }
+    *open = Some(child);
     Ok(())
+}
+
+fn send_local_samples(pipe: &mut impl Write, [claude, codex]: [i64; 2]) -> io::Result<()> {
+    let mut frame = [UPDATE_LOCAL_SAMPLES; 17];
+    frame[1..9].copy_from_slice(&claude.to_le_bytes());
+    frame[9..].copy_from_slice(&codex.to_le_bytes());
+    pipe.write_all(&frame)
+}
+
+pub fn publish_local_samples(samples: [i64; 2]) {
+    let mut open = OPEN.lock().unwrap();
+    let mut latest = LOCAL_SAMPLE_TIMES.lock().unwrap();
+    if *latest == samples { return; }
+    *latest = samples;
+    if let Some(pipe) = open.as_mut().and_then(|child| child.stdin.as_mut()) {
+        let _ = send_local_samples(pipe, samples);
+    }
 }
 
 pub fn close() {
@@ -39,13 +71,17 @@ pub fn close() {
     }
 }
 
-pub fn run(print_url: bool) -> io::Result<()> {
+fn new_token() -> io::Result<String> {
     let mut guid = unsafe { std::mem::zeroed::<windows_sys::core::GUID>() };
     if unsafe { CoCreateGuid(&mut guid) } < 0 {
-        return Err(io::Error::other("Could not create the settings address"));
+        return Err(io::Error::other("Could not create a Settings token"));
     }
     let tail: String = guid.data4.iter().map(|byte| format!("{byte:02x}")).collect();
-    let prefix = format!("/{:08x}{:04x}{:04x}{tail}/", guid.data1, guid.data2, guid.data3);
+    Ok(format!("{:08x}{:04x}{:04x}{tail}", guid.data1, guid.data2, guid.data3))
+}
+
+pub fn run(print_url: bool) -> io::Result<()> {
+    let prefix = format!("/{}/", new_token()?);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let host = listener.local_addr()?.to_string();
     let url = format!("http://{host}{prefix}");
@@ -56,14 +92,21 @@ pub fn run(print_url: bool) -> io::Result<()> {
     } else {
         crate::launch::settings_url(&url)?;
     }
-    // Reopen the address on later clicks. The pipe closes if the widget exits.
+    // Reopen the address on later clicks and receive local reading times from the widget.
     std::thread::Builder::new().name("halo-settings-control".into()).stack_size(128 * 1024)
         .spawn(move || {
             let mut input = io::stdin().lock();
             let mut command = [0];
             while input.read_exact(&mut command).is_ok() {
-                if command[0] == 1 && !print_url {
-                    let _ = crate::launch::settings_url(&url);
+                match command[0] {
+                    REOPEN_SETTINGS if !print_url => { let _ = crate::launch::settings_url(&url); }
+                    UPDATE_LOCAL_SAMPLES => {
+                        let mut claude = [0; 8];
+                        let mut codex = [0; 8];
+                        if input.read_exact(&mut claude).and_then(|()| input.read_exact(&mut codex)).is_err() { break; }
+                        *LOCAL_SAMPLE_TIMES.lock().unwrap() = [i64::from_le_bytes(claude), i64::from_le_bytes(codex)];
+                    }
+                    _ => (),
                 }
             }
             std::process::exit(0);
@@ -135,6 +178,8 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str, launch_apps: bool) ->
             Ok(input) if route == "api/preferences" => update_preferences(input, launch_apps),
             Ok(input) if route == "api/connect" => connect(&input, launch_apps),
             Ok(input) if route == "api/check-usage" => check_usage(&input, launch_apps),
+            Ok(input) if route == "api/webview-signin" => webview_signin(&input, launch_apps),
+            Ok(input) if route == "api/webview-signout" => webview_signout(&input),
             Ok(input) if route == "api/startup" => update_startup(&input),
             Ok(_) if route == "api/uninstall" => request_uninstall(launch_apps),
             _ => ("400 Bad Request", json!({"error":"Invalid settings request"})),
@@ -277,10 +322,26 @@ fn setup_state() -> Value {
         });
         (id.to_string(), json!({"url":url, "sampled_at":timestamp, "sync_error":error}))
     }).collect();
-    let cli: serde_json::Map<_, _> = ["claude", "codex"].into_iter().filter_map(|id| {
-        let (command, signed_in) = cli_login(id)?;
-        Some((id.into(), json!({"command":command, "signed_in":signed_in})))
-    }).collect();
+    let mut cli = serde_json::Map::new();
+    let mut local_signins = serde_json::Map::new();
+    let mut local_preview = serde_json::Map::new();
+    let samples = *LOCAL_SAMPLE_TIMES.lock().unwrap();
+    for (id, sampled_at) in LOCAL_SAMPLE_APPS.into_iter().zip(samples) {
+        let (kind, app) = if id == "claude" { ("claude-code", "Claude Code") } else { ("codex", "Codex") };
+        let Some((command, available)) = cli_login(id) else { continue };
+        let detected_app = available.then(|| {
+            if id == "codex" && crate::launch::desktop_registered(providers::codex::DESKTOP_APP_ID) {
+                "Codex desktop"
+            } else {
+                app
+            }
+        });
+        cli.insert(id.into(), json!({"command":command, "signed_in":available}));
+        local_signins.insert(id.into(), json!({"available":available, "kind":kind, "detected_app":detected_app}));
+        if available && sampled_at > 0 {
+            local_preview.insert(id.into(), json!({"sampled_at": sampled_at}));
+        }
+    }
     let api: serde_json::Map<_, _> = catalog::SERVICES.iter().filter_map(|app| {
         providers::accounts::key_name(app.id)?;
         Some((app.id.into(), json!(providers::accounts::has_key(app.id))))
@@ -298,13 +359,31 @@ fn setup_state() -> Value {
         .collect();
     let update = prefs.check_for_updates.then(crate::updates::available).flatten()
         .map(|(label, url)| json!({"label": label, "url": url}));
+    let mut webview = crate::webview::setup();
+    let mut webview_preview = serde_json::Map::new();
+    for (id, entry) in webview.as_object_mut().unwrap() {
+        if let Some(attempt) = SIGNINS.lock().unwrap().get_mut(id) {
+            let status = match attempt.child.try_wait() {
+                Ok(None) => "pending",
+                Ok(Some(exit)) => crate::webview::signin_status(exit.code()),
+                Err(_) => "failed",
+            };
+            entry["signin"] = json!({"ticket": attempt.ticket, "status": status});
+        }
+        if entry["sync_error"].is_null() {
+            if let Ok(usage) = crate::webview::usage(id) {
+                webview_preview.insert(id.clone(), preview_sample(&usage));
+            }
+        }
+    }
     json!({
         "extension_folder": extension_dir, "extension_present": extension_present,
         "extension_ids": [crate::native_host::EXTENSION_ID],
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
-        "readings": readings, "cli": cli, "api": api, "files": files, "update": update,
-        "preview": {"browser": browser_preview, "file": file_preview},
+        "readings": readings, "cli": cli, "local_signins": local_signins, "api": api, "files": files, "update": update,
+        "preview": {"browser": browser_preview, "local": local_preview, "file": file_preview, "webview": webview_preview},
+        "webview": webview,
     })
 }
 
@@ -359,13 +438,73 @@ fn request_uninstall(launch_apps: bool) -> (&'static str, Value) {
 fn check_usage(input: &Value, notify: bool) -> (&'static str, Value) {
     let id = input["id"].as_str().unwrap_or_default();
     let prefs = Preferences::load();
-    let source = prefs.provider(id).source;
-    if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File)
+    let source = preferences::effective_source(id, prefs.provider(id).source);
+    let embedded = source == Source::Webview || input["source"] == "webview"
+        && crate::webview::session_present(id);
+    if notify && embedded {
+        if signin_pending(id) { return webview_busy(); }
+        if let Err(error) = crate::webview::check_usage(id) {
+            return webview_error(error, "Halo could not start the usage check.");
+        }
+    } else if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File)
         || source == Source::Automatic && (cli_login(id).is_some_and(|(_, ready)| ready)
             || providers::accounts::has_key(id))) {
         notify_widget(crate::WM_APP_REFRESH, 1);
     }
     ("200 OK", setup_state())
+}
+
+fn webview_signin(input: &Value, launch_apps: bool) -> (&'static str, Value) {
+    let id = input["id"].as_str().unwrap_or_default();
+    if !crate::webview::supports(id) {
+        return ("400 Bad Request", json!({"error":"This app does not support signing in inside Halo."}));
+    }
+    if !launch_apps { return ("200 OK", json!({"opened": false})); }
+    let mut attempts = SIGNINS.lock().unwrap();
+    if attempt_pending(attempts.get_mut(id)) { return webview_busy(); }
+    let opened = new_token().and_then(|ticket| {
+        crate::webview::launch_signin(id).map(|child| SigninAttempt { ticket, child })
+    });
+    match opened {
+        Ok(attempt) => {
+            let response = json!({"opened": true, "ticket": attempt.ticket});
+            attempts.insert(id.into(), attempt);
+            ("200 OK", response)
+        }
+        Err(error) => webview_error(error, "Halo could not start the sign-in window."),
+    }
+}
+
+fn attempt_pending(attempt: Option<&mut SigninAttempt>) -> bool {
+    attempt.is_some_and(|attempt| matches!(attempt.child.try_wait(), Ok(None)))
+}
+
+fn signin_pending(id: &str) -> bool {
+    attempt_pending(SIGNINS.lock().unwrap().get_mut(id))
+}
+
+fn webview_busy() -> (&'static str, Value) {
+    ("409 Conflict", json!({"error":"Close the Halo sign-in window or wait for the usage check, then try again."}))
+}
+
+fn webview_error(error: io::Error, fallback: &str) -> (&'static str, Value) {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        webview_busy()
+    } else {
+        ("500 Internal Server Error", json!({"error":fallback}))
+    }
+}
+
+fn webview_signout(input: &Value) -> (&'static str, Value) {
+    let id = input["id"].as_str().unwrap_or_default();
+    if !crate::webview::supports(id) {
+        return ("400 Bad Request", json!({"error":"This app does not support signing in inside Halo."}));
+    }
+    if signin_pending(id) { return webview_busy(); }
+    match crate::webview::sign_out(id) {
+        Ok(()) => ("200 OK", setup_state()),
+        Err(error) => webview_error(error, "Windows could not delete this app's Halo sign-in data."),
+    }
 }
 
 fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
@@ -383,6 +522,7 @@ fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
     let Some(source) = method else {
         return ("400 Bad Request", json!({"error":"That app uses a different connection method."}));
     };
+    if source == Source::Webview { return webview_signin(input, launch_apps); }
     if source == Source::Api {
         if let Some(key) = input["key"].as_str() {
             use providers::accounts::KeyError;

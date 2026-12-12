@@ -101,6 +101,12 @@ pub fn web(id: &str) -> Result<Usage, String> {
     Ok(usage)
 }
 
+pub fn web_sample(value: &Value) -> Option<Usage> {
+    let mut usage = decode(value)?;
+    usage.sampled_at = Some(value["updated_at"].as_i64()?);
+    Some(usage)
+}
+
 pub fn file(id: &str) -> Result<Usage, String> {
     let mut file = std::fs::File::open(file_path(id)).or_else(|error| {
         if id == "codex" && error.kind() == std::io::ErrorKind::NotFound {

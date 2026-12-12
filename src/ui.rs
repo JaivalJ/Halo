@@ -342,7 +342,8 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64) {
         }
 
         if let Some(error) = p.sync_error {
-            c.wrapped_text(&error.message(&p.name), CP, y, inner, SYNC_MSG, 11.0, WARN);
+            let message = if p.from_webview { error.webview_message(&p.name) } else { error.message(&p.name) };
+            c.wrapped_text(&message, CP, y, inner, SYNC_MSG, 11.0, WARN);
             y += SYNC_MSG;
         } else if let Some(err) = &p.error {
             c.text(err, CP, y, inner, MSG, 11.0, false, WARN, Align::Left);

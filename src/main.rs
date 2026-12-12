@@ -2,7 +2,7 @@
 
 //! A tiny always-on-top pill showing how much of each AI plan's limits is left.
 //! Hover for details, click an icon to open that app, drag to move, right-click for options.
-//! Plain Win32 + GDI+: no webview, no runtime.
+//! The widget uses Win32 + GDI+. WebView2 runs in separate worker processes.
 
 #[cfg(all(windows, target_env = "gnu"))]
 std::arch::global_asm!(include_str!(concat!(env!("OUT_DIR"), "/version.s")));
@@ -23,6 +23,7 @@ mod timefmt;
 mod toasts;
 mod ui;
 mod updates;
+mod webview;
 
 use std::cell::Cell;
 use std::io::Write;
@@ -59,6 +60,7 @@ pub struct Status {
     pub sync_error: Option<sync_status::Error>,
     pub updated_at: Option<i64>,
     pub from_browser: bool,
+    pub from_webview: bool,
     pub open_only: bool,
     /// Finished sessions/chats you haven't looked at yet, oldest first.
     pub done: Vec<activity::Item>,
@@ -67,6 +69,22 @@ pub struct Status {
 impl Status {
     fn reading_is_stale(&self, now: i64) -> bool {
         self.updated_at.is_some_and(|at| now.saturating_sub(at) >= 24 * 60 * 60)
+    }
+
+    fn automatic_local_reading(&self, source: Source, now: i64) -> bool {
+        source == Source::Automatic && providers::prefers_local(&self.id)
+            && !self.from_browser && self.updated_at.is_some() && self.error.is_none()
+            && !self.reading_is_stale(now)
+    }
+
+    fn clear_reading(&mut self) {
+        self.plan = None;
+        self.limits.clear();
+        self.error = None;
+        self.sync_error = None;
+        self.updated_at = None;
+        self.from_browser = false;
+        self.from_webview = false;
     }
 }
 
@@ -96,7 +114,7 @@ thread_local! {
 }
 
 pub const WM_APP_DATA: u32 = WM_APP + 1;
-/// Sent by the native messaging host when new browser usage numbers arrive.
+/// Sent by usage workers when their cached readings change.
 pub const WM_APP_REFRESH: u32 = WM_APP + 2;
 /// Sent by a second launch (Start menu, login) so a hidden widget shows itself again.
 const WM_APP_SHOW: u32 = WM_APP + 3;
@@ -158,6 +176,16 @@ fn main() {
             return;
         }
         Some("--http-get") => { http::run_worker(); return; }
+        Some("--webview-signin") => {
+            if let Some(id) = args.next() {
+                std::process::exit(webview::signin(&id, args.next().as_deref() == Some("--settings")));
+            }
+            return;
+        }
+        Some("--webview-poll") => {
+            if let Some(id) = args.next() { webview::poll(&id, args.next().as_deref() == Some("--scheduled")); }
+            return;
+        }
         Some("--uninstall") => { distribution::uninstall(None); return; }
         Some("--check-updates") => { updates::run_worker(); return; }
         Some("--open-update") => { launch::run_open_update(); return; }
@@ -195,6 +223,7 @@ fn main() {
                 sync_error: None,
                 updated_at: None,
                 from_browser: false,
+                from_webview: false,
                 open_only: !providers::has_automatic_usage(p.id()),
                 done: Vec::new(),
             })
@@ -509,7 +538,7 @@ fn apply_provider_preferences(st: &mut Vec<Status>, prefs: &Preferences) {
         st.push(Status {
             id: id.clone(), name: custom.name.clone(), color: 0xFF9C_B4E8, icon,
             custom: true, plan: None, limits: vec![],
-            error: None, sync_error: None, updated_at: None, from_browser: false, open_only: true, done: vec![],
+            error: None, sync_error: None, updated_at: None, from_browser: false, from_webview: false, open_only: true, done: vec![],
         });
     }
     for row in st {
@@ -812,29 +841,54 @@ fn fetch_usage(browser_only: bool) {
     let known = providers::all();
     let results: Vec<_> = prefs.visible.iter().filter_map(|id| {
         let source = prefs.provider(id).source;
-        if browser_only && !preferences::allows_browser(id, &prefs) { return None; }
-        let selected = if browser_only { Source::Browser } else { source };
+        let effective = preferences::effective_source(id, source);
+        let embedded = effective == Source::Webview;
+        let chrome = preferences::allows_browser(id, &prefs);
+        if browser_only && !embedded && !chrome { return None; }
+        if embedded && !browser_only { let _ = webview::launch_poll(id); }
+        let selected = if browser_only && !embedded { Source::Browser } else { effective };
         let result = match known.iter().find(|p| p.id() == id) {
             Some(provider) => providers::usage_from(provider.as_ref(), selected),
             None if selected == Source::File => providers::cached::file(id),
             None => Ok(providers::Usage::new(None, vec![])),
         };
-        let sync_error = if preferences::allows_browser(id, &prefs) { sync_status::current(id) } else { None };
-        Some((id, source, result, sync_error))
+        let sync_error = if embedded { webview::sync_error(&webview::reading(id)) }
+            else if chrome { sync_status::current(id) } else { None };
+        Some((id, source, effective, result, sync_error))
     }).collect();
-    let changed = {
+    let (changed, local_samples) = {
         let current = PREFS.lock().unwrap();
         let mut st = STATE.lock().unwrap();
         let mut changed = false;
-        for (id, source, result, sync_error) in results {
-            if !current.enabled(id) || current.provider(id).source != source { continue; }
+        for (id, source, effective, result, sync_error) in results {
+            if !current.enabled(id) || current.provider(id).source != source
+                || preferences::effective_source(id, source) != effective { continue; }
             let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
-            changed |= apply_usage(status, source, browser_only, result, timefmt::now());
+            let embedded = effective == Source::Webview;
+            let switched = status.from_webview != embedded;
+            if switched || embedded && result.is_err() && status.updated_at.is_some() {
+                status.clear_reading();
+                status.from_webview = embedded;
+                changed = true;
+            }
+            // An Automatic source can change when its embedded session signs out.
+            let cached_only = browser_only && !embedded && !switched;
+            let now = timefmt::now();
+            changed |= apply_usage(status, effective, cached_only, result, now);
+            let sync_error = if status.automatic_local_reading(source, now) { None } else { sync_error };
             changed |= status.sync_error != sync_error;
             status.sync_error = sync_error;
         }
-        changed
+        let local_samples = settings_web::LOCAL_SAMPLE_APPS.map(|id| {
+            if !current.enabled(id) || !matches!(current.provider(id).source, Source::Automatic | Source::Local) {
+                return 0;
+            }
+            st.iter().find(|status| status.id == id && !status.from_browser && !status.from_webview)
+                .and_then(|status| status.updated_at).unwrap_or_default()
+        });
+        (changed, local_samples)
     };
+    settings_web::publish_local_samples(local_samples);
     if changed {
         unsafe { PostMessageW(pill_hwnd(), WM_APP_DATA, 0, 0) };
     }
@@ -849,13 +903,10 @@ fn apply_usage(
 ) -> bool {
     match result {
         Ok(usage) => {
-            if browser_only && status.id == "codex" && source == Source::Automatic
-                && !status.from_browser && status.updated_at.is_some() && status.error.is_none()
-                && !status.reading_is_stale(now)
-            {
+            if browser_only && status.automatic_local_reading(source, now) {
                 return false;
             }
-            let from_browser = usage.sampled_at.is_some() && source != Source::File;
+            let from_browser = usage.sampled_at.is_some() && !matches!(source, Source::File | Source::Webview);
             if from_browser && source == Source::Automatic
                 && status.updated_at.zip(usage.sampled_at).is_some_and(|(current, cached)| current > cached)
             {
@@ -1001,12 +1052,7 @@ unsafe fn reload_preferences() {
         for status in st.iter_mut() {
             let source = next.provider(&status.id).source;
             if source != before.provider(&status.id).source {
-                status.plan = None;
-                status.limits.clear();
-                status.error = None;
-                status.sync_error = None;
-                status.updated_at = None;
-                status.from_browser = false;
+                status.clear_reading();
                 status.open_only = source == Source::Shortcut || source == Source::Automatic && !providers::has_automatic_usage(&status.id);
                 refetch |= next.enabled(&status.id);
             }
@@ -1072,7 +1118,7 @@ mod refresh_tests {
     fn loading(id: &str) -> Status {
         Status {
             id: id.into(), name: id.into(), color: 0, icon: Icon::Letter('T'), custom: false,
-            plan: None, limits: vec![], error: None, sync_error: None, updated_at: None, from_browser: false,
+            plan: None, limits: vec![], error: None, sync_error: None, updated_at: None, from_browser: false, from_webview: false,
             open_only: false, done: vec![],
         }
     }
@@ -1095,6 +1141,23 @@ mod refresh_tests {
         assert!(!apply_usage(&mut status, Source::Automatic, true, Ok(outdated), 10_001));
         assert_eq!(status.updated_at, Some(10_000));
         assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn newer_chrome_updates_wait_for_a_local_failure_in_automatic() {
+        for id in ["claude", "codex"] {
+            let mut status = loading(id);
+            let local = Usage::new(None, vec![Limit::percent("Weekly", 25.0, None)]);
+            let browser = || Usage {
+                plan: None, limits: vec![Limit::percent("Weekly", 90.0, None)], sampled_at: Some(10_001),
+            };
+            assert!(apply_usage(&mut status, Source::Automatic, false, Ok(local), 10_000));
+            assert!(!apply_usage(&mut status, Source::Automatic, true, Ok(browser()), 10_001));
+            assert!(!status.from_browser);
+            assert!(apply_usage(&mut status, Source::Automatic, false, Err("Offline".into()), 10_001));
+            assert!(apply_usage(&mut status, Source::Automatic, true, Ok(browser()), 10_001));
+            assert!(status.from_browser);
+        }
     }
 
     #[test]

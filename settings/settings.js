@@ -10,6 +10,7 @@ const catalogGroups = [
 ];
 const sourceLabels = {
   automatic: "Automatic", local: "Command-line (terminal) account", browser: "Chrome extension",
+  webview: "Sign in inside Halo",
   api: "API key", file: "Local usage file", shortcut: "Shortcut only",
 };
 const clickLabels = {
@@ -39,6 +40,9 @@ let probingExtension = false;
 let expanded;
 let editing;
 let optionsApp;
+let syncPassMethod;
+let shownMethod;
+const webviewSignins = new Map();
 
 const svgPaths = {
   check: "M4 10l4 4 8-8",
@@ -178,33 +182,72 @@ const miniStampLabels = {
 };
 
 const methodNames = {
-  browser: "Chrome", local: "terminal sign-in", api: "API key", file: "local usage file", shortcut: "shortcut",
+  browser: "Chrome", local: "terminal sign-in", webview: "sign-in inside Halo",
+  api: "API key", file: "local usage file", shortcut: "shortcut",
 };
+
+function localSigninName(id) {
+  return id === "claude" ? "Claude Code" : "Codex";
+}
+
+function localSignin(id) {
+  return setup.local_signins?.[id]?.available ?? Boolean(setup.cli[id]?.signed_in);
+}
 
 function activeSource(app) {
   const chosen = selectedSource(app);
   if (chosen !== "automatic") return chosen;
-  const reading = setup.readings[app.id];
-  if (app.id === "claude" && !reading?.sync_error && setup.preview.browser.claude?.current) return "browser";
-  if (setup.cli[app.id]?.signed_in) return "local";
+  if (localSignin(app.id)) return "local";
+  const embedded = setup.webview?.[app.id];
+  const browser = setup.readings[app.id];
+  if (app.sources.includes("webview") && (embedded?.session_present && embedded.sync_error !== "signed_out"
+      || embedded?.sync_error && (!browser?.sampled_at || browser.sync_error)
+      || extensionState !== "installed" && !setup.chrome_version && !browser?.sampled_at)) return "webview";
   if (app.sources.includes("browser")) return "browser";
   if (app.sources.includes("api")) return "api";
   return "shortcut";
 }
 
-function appConnection(app) {
-  const source = activeSource(app);
+function appConnection(app, source = activeSource(app)) {
   const reading = setup.preview[source]?.[app.id];
   if (source === "browser") {
     const browser = setup.readings[app.id];
-    if (browser?.sync_error) return { state: "attention", note: browser.sync_error };
+    if (browser?.sync_error) {
+      const miniNote = browser.sync_error.startsWith("Sign in to ") ? "Signed out" : "Couldn’t read usage";
+      return { state: "attention", note: browser.sync_error, miniNote };
+    }
     if (extensionState === "outdated") return { state: "attention", note: "Reload Halo’s Chrome extension" };
     if (browser?.sampled_at) return { state: "connected", sampled: browser.sampled_at };
     if (!setup.extension_present && extensionState !== "installed") {
       return { state: "attention", note: "Chrome extension folder missing" };
     }
   }
-  if (source === "local" && setup.cli[app.id]?.signed_in) return { state: "connected", note: "Using your terminal sign-in" };
+  if (source === "webview") {
+    const attempt = webviewSignins.get(app.id);
+    const session = setup.webview?.[app.id];
+    if (attempt?.ticket) return { state: "waiting", note: "Waiting for you to sign in inside Halo.", miniNote: "Waiting for sign-in" };
+    if (attempt?.error) return { state: "attention", note: attempt.error, miniNote: "Sign-in needs attention" };
+    if (session?.sync_error === "signed_out") {
+      return { state: "attention", note: "Sign in inside Halo again.", miniNote: "Signed out" };
+    }
+    if (session?.sync_error) {
+      const recovery = session.session_present ? "Try Check usage." : "Sign in inside Halo again.";
+      return { state: "attention", note: "Halo couldn’t read usage. " + recovery, miniNote: "Couldn’t read usage" };
+    }
+    if (attempt?.save) return { state: "waiting", note: "Saving your connection…", miniNote: "Saving connection" };
+    if (session?.session_present && session.sampled_at) return { state: "connected", sampled: session.sampled_at };
+    if (session?.session_present) return { state: "waiting", note: "Waiting for the first reading inside Halo.", miniNote: "Waiting for usage" };
+    return { state: "disconnected", note: attempt?.note ?? "Ready to sign in inside Halo." };
+  }
+  if (source === "local" && localSignin(app.id)) {
+    if (reading?.sampled_at) return { state: "connected", sampled: reading.sampled_at };
+    const name = localSigninName(app.id);
+    return {
+      state: "waiting",
+      note: "Found your " + name + " sign-in. Waiting for the first reading.",
+      miniNote: "Using " + name + " sign-in",
+    };
+  }
   if (source === "api" && setup.api[app.id]) return { state: "connected", note: "Using your API key" };
   if (source === "file" && setup.files[app.id]) {
     return { state: "connected", note: "Reading a local usage file", sampled: reading?.sampled_at };
@@ -226,10 +269,13 @@ function stamp(node, state, animate = false, labels = stampLabels) {
 }
 
 function updateMiniPass(app, row, progress, animate = false) {
-  const { state, note, sampled } = appConnection(app);
+  const source = activeSource(app);
+  const { state, note, miniNote, sampled } = appConnection(app, source);
   const position = progress.get(app.id);
   const displayed = state === "disconnected" ? position.state : state;
-  const text = sampled ? "Updated " + readingAge(sampled) : state === "disconnected" ? "Step " + position.step : note;
+  const compactNote = source !== "browser" || row.closest("#setup-app-list") ? miniNote : undefined;
+  const text = sampled ? "Updated " + readingAge(sampled)
+    : state === "disconnected" ? "Step " + position.step : compactNote ?? note;
   const status = row.querySelector(".app-source");
   if (status.textContent !== text) status.textContent = text;
   status.dataset.state = displayed;
@@ -400,10 +446,16 @@ function providerOptions(app, mark) {
       sourceNote.textContent = "Reading file: %APPDATA%\\Halo\\usage\\" + app.id + ".json";
     } else if ((source === "api" || source === "automatic") && app.api_key) {
       sourceNote.textContent = "Add or replace your provider key in Set up.";
+    } else if (source === "webview") {
+      sourceNote.textContent = "Halo reads usage through a separate sign-in on this PC.";
+    } else if (source === "automatic" && app.sources.includes("webview")) {
+      sourceNote.textContent = "Uses your sign-in inside Halo when available, then falls back to Chrome.";
     } else if (source === "browser" || (source === "automatic" && app.sources.includes("browser"))) {
       sourceNote.textContent = "Halo’s extension reads usage from your signed-in Chrome tab. See Set up for instructions.";
-      if (source === "automatic" && app.id === "claude") sourceNote.textContent += " Halo can fall back to the local Claude Code account.";
-      if (source === "automatic" && app.id === "codex") sourceNote.textContent = "Uses your Codex sign-in from the terminal first, followed by a reading from signed-in Chrome when available.";
+      if (source === "automatic" && ["claude", "codex"].includes(app.id)) {
+        const name = app.id === "claude" ? "Claude Code" : "Codex";
+        sourceNote.textContent = "Uses your " + name + " sign-in on this PC first, then Chrome if needed.";
+      }
     } else if (source === "local") {
       sourceNote.textContent = "Sign in through the app’s command-line tool in a terminal on this PC.";
     } else if (source === "shortcut") {
@@ -763,6 +815,8 @@ function renderPicker(entries) {
 function renderInstructions(app) {
   const box = $("app-instructions");
   box.replaceChildren();
+  syncPassMethod = undefined;
+  shownMethod = undefined;
   if (!app) return;
 
   const shortcut = isShortcutOnly(app);
@@ -818,8 +872,31 @@ function renderInstructions(app) {
     methods.set("browser", card);
   }
 
+  if (app.sources.includes("webview")) {
+    const card = connectionCard("Sign in inside Halo");
+    card.append(steps("Sign in to " + app.name + " in the Halo window.",
+      "Halo adds the app to your widget when it reads your usage."));
+    const help = make("p", "reading-note step-note", setup.webview?.[app.id]?.google_signin_message);
+    help.id = "webview-google";
+    const runtime = connectionLink("Get the Microsoft Edge WebView2 Runtime", setup.webview?.[app.id]?.runtime_download_url);
+    runtime.id = "webview-runtime";
+    const actions = make("div", "setup-actions");
+    const signIn = button("primary step-action", "Sign in inside Halo", () => startWebviewSignin(app));
+    signIn.id = "webview-signin";
+    const saveConnection = button("primary step-action", "Save connection", () => saveWebviewConnection(app));
+    saveConnection.id = "webview-save";
+    const check = button("secondary", "Check usage", () => webviewAction(app, "api/check-usage"));
+    check.id = "webview-check";
+    const signOut = button("quiet", "Sign out", () => webviewAction(app, "api/webview-signout"));
+    signOut.id = "webview-signout";
+    actions.append(signIn, saveConnection, check, signOut, runtime);
+    card.append(help, actions);
+    methods.set("webview", card);
+  }
+
   if (cli) {
     const card = connectionCard("Use " + cliName + " in a terminal");
+    card.id = "cli-method";
     card.append(steps("Sign in with the same account you use in the desktop app.",
       "Come back and choose Check connection so Halo can find your terminal sign-in."));
     const state = make("p", "reading-note");
@@ -942,31 +1019,37 @@ function renderInstructions(app) {
 
   box.append(...methods.values());
   const alternate = $("pass-alternate");
-  let activeMethod;
+  let manualMethod;
+  const alternateMethod = methods.has("local") ? "local" : methods.has("webview") ? "webview" : undefined;
   const source = selectedSource(app);
   manual.open = source === "file";
   manual.addEventListener("toggle", () => {
-    if (manual.isConnected) renderPassFields(app, manual.open ? "file" : activeMethod);
+    if (manual.isConnected) renderPassFields(app, manual.open ? "file" : shownMethod);
   });
   function showMethod(method) {
-    activeMethod = method;
+    if (shownMethod === method) return;
+    shownMethod = method;
     for (const [key, card] of methods) card.hidden = key !== method;
-    if (reading && cli) {
-      const terminal = app.id === "claude" ? "Use Claude Code instead" : "Use the Codex terminal instead";
-      alternate.textContent = method === "browser" ? terminal : "Use Chrome instead";
+    if (reading && alternateMethod) {
+      const other = alternateMethod === "webview" ? "Sign in inside Halo instead"
+        : app.id === "claude" ? "Use Claude Code instead" : "Use the Codex terminal instead";
+      alternate.textContent = method === "browser" ? other : "Use Chrome instead";
     }
     renderPassFields(app, manual.open ? "file" : method);
   }
-  if (reading && cli) {
+  if (reading && alternateMethod) {
     alternate.hidden = false;
     alternate.onclick = () => {
       manual.open = false;
-      showMethod(activeMethod === "browser" ? "local" : "browser");
+      manualMethod = shownMethod === "browser" ? alternateMethod : "browser";
+      renderSetup();
     };
   }
   box.append(more);
-  const preferred = activeSource(app);
-  showMethod(methods.has(preferred) ? preferred : methods.keys().next().value);
+  syncPassMethod = () => {
+    const preferred = manualMethod ?? (webviewSignins.has(app.id) ? "webview" : activeSource(app));
+    showMethod(methods.has(preferred) ? preferred : methods.keys().next().value);
+  };
 }
 
 function extensionConnection() {
@@ -1003,7 +1086,8 @@ function renderPassFields(app, method) {
     const limits = knownMeters[app.id] || "Available usage limits";
     const fields = {
       browser: ["Chrome", limits, "This PC only"],
-      local: ["Your terminal sign-in", limits, "This PC only"],
+      local: ["Your " + localSigninName(app.id) + " sign-in", limits, "This PC only"],
+      webview: ["Your sign-in inside Halo", limits, "This PC only"],
       api: ["Your provider’s API", knownMeters[app.id] || "Available usage and spend", "Key on this PC"],
       file: ["Local usage file", "Limits in your file", "This PC only"],
       shortcut: ["App website", "A shortcut", "Your widget"],
@@ -1090,7 +1174,7 @@ function renderRail(legs, currentLeg, progress, rebuild) {
     const control = rail.children[i];
     const current = leg.id === currentLeg;
     control.dataset.done = String(leg.done);
-    control.dataset.current = String(current && !leg.done);
+    control.dataset.current = String(current);
     if (current) control.setAttribute("aria-current", "step");
     else control.removeAttribute("aria-current");
     const step = leg.id === doneLeg ? "Finish" : "Step " + (i + 1);
@@ -1133,7 +1217,7 @@ function renderSetup(rebuild = false) {
   const oldState = oldApp && appConnection(oldApp).state;
   const badge = $("pass-stamp");
   // Let the current app show its first connected stamp before moving on.
-  if (!rebuild && !pickedLeg && shownLeg !== wanted && oldState === "connected" &&
+  if (!rebuild && !pickedLeg && advanceSetup === undefined && shownLeg !== wanted && oldState === "connected" &&
       badge.dataset.state !== "connected" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     advanceSetup = setTimeout(() => {
       advanceSetup = undefined;
@@ -1149,7 +1233,6 @@ function renderSetup(rebuild = false) {
   const app = byId.get(leg);
   const chrome = leg === chromeLeg;
   const finished = leg === doneLeg;
-  const connection = app ? appConnection(app) : chrome ? legs[0].connection : { state: allDone ? "connected" : "waiting" };
   const onPass = $("setup-title").closest("section").contains(document.activeElement);
   const restoreFocus = changedLeg && onPass && document.activeElement !== $("setup-app");
   if (rebuild) renderPicker(entries);
@@ -1169,12 +1252,21 @@ function renderSetup(rebuild = false) {
     renderInstructions(app);
     if (!app) renderPassFields();
   }
+  syncPassMethod?.();
+  const connection = app ? appConnection(app, shownMethod === "webview" ? "webview" : undefined)
+    : chrome ? legs[0].connection : { state: allDone ? "connected" : "waiting" };
+  const settled = connection.state === "connected" &&
+    (shownMethod === "webview" || shownMethod === "local" && activeSource(app) === "local");
+  const readingStatus = connection.sampled ? "Updated " + readingAge(connection.sampled) : connection.note ?? "";
+  // A connected pass has nothing left to finish, so drop the terminal sign-in prompt.
+  if (settled && $("setup-result").textContent.startsWith("Finish signing in")) $("setup-result").textContent = "";
   if ($("setup-app").value !== setupApp) $("setup-app").value = setupApp;
-  $("setup-title").textContent = app ? "Connect " + appName(app) : chrome ? "Add the Chrome extension" : allDone ? "You're all set" : "Finish setup";
-  $("first-run-welcome").hidden = !firstRun;
+  $("setup-title").textContent = app ? settled ? appName(app) + " is connected" : "Connect " + appName(app)
+    : chrome ? "Add the Chrome extension" : allDone ? "You're all set" : "Finish setup";
+  $("first-run-welcome").hidden = !firstRun || settled;
   $("setup-guidance").textContent = app
-    ? isShortcutOnly(app) ? "Open this app straight from your widget."
-      : setup.readings[app.id] ? "Halo can read usage from the page where you’re already signed in."
+    ? settled ? readingStatus : isShortcutOnly(app) ? "Open this app straight from your widget."
+      : shownMethod === "browser" ? "Halo can read usage from the page where you’re already signed in."
         : "Connect your account to see usage on the widget."
     : chrome ? "Add it once in the Chrome profile where you sign in to your apps."
       : allDone ? "Your widget is ready. You can connect more apps or change what it shows any time."
@@ -1183,15 +1275,15 @@ function renderSetup(rebuild = false) {
   $("setup-chrome").hidden = !chrome;
   $("app-instructions").hidden = !app;
   $("setup-done").hidden = !finished;
-  $("pass-status").textContent = connection.sampled ? "Updated " + readingAge(connection.sampled) : connection.note ?? "";
+  $("pass-status").textContent = readingStatus;
   $("auto-check").hidden = finished;
-  $("check-connection").hidden = finished;
+  $("check-connection").hidden = finished || shownMethod === "webview";
   const options = $("setup-options");
   options.hidden = !app;
   if (app) options.setAttribute("aria-label", "Options for " + app.name);
   badge.closest(".pass").dataset.current = String(leg === currentRail && !finished && !legs.find(item => item.id === leg).done);
   stamp(badge, connection.state, Boolean(app && !changedLeg && !rebuild));
-  renderMethodStatus();
+  renderMethodStatus(settled);
   if (restoreFocus) $("setup-title").focus();
 }
 
@@ -1216,7 +1308,7 @@ function updateExtensionState() {
   $("extension-missing").hidden = setup.extension_present;
 }
 
-function renderMethodStatus() {
+function renderMethodStatus(settled) {
   const outdated = extensionState === "outdated";
   const warning = $("extension-outdated").textContent;
   const installed = extensionState === "installed";
@@ -1236,6 +1328,7 @@ function renderMethodStatus() {
     if (browser.textContent !== text) browser.textContent = text;
     browser.dataset.recent = String(Boolean(!syncError && installed && time && Date.now() / 1000 - sampled < 86400));
     browser.classList.toggle("extension-warning", outdated);
+    browser.classList.toggle("step-note", extensionState === "missing" || extensionState === "other-browser");
     const note = $("browser-sync-error");
     if (note.textContent !== (syncError ?? "")) note.textContent = syncError ?? "";
     note.hidden = !syncError;
@@ -1245,13 +1338,43 @@ function renderMethodStatus() {
   }
   const cli = $("cli-reading");
   if (cli) {
-    const ready = setup.cli[setupApp]?.signed_in;
+    const ready = localSignin(setupApp);
+    const connected = settled && shownMethod === "local";
     const label = ready ? "Saved terminal sign-in found." : "Halo is waiting for you to sign in through the terminal.";
     if (cli.textContent !== label) cli.textContent = label;
     cli.dataset.recent = String(Boolean(ready));
-    const name = setupApp === "claude" ? "Claude Code" : "Codex";
-    const action = ready ? "Use my " + name + " sign-in" : "Open " + name + " sign-in";
-    if ($("cli-connect").textContent !== action) $("cli-connect").textContent = action;
+    const card = $("cli-method");
+    const name = localSigninName(setupApp);
+    const heading = card.querySelector("h3");
+    // A found sign-in that is already the source (or picked by Automatic) needs no action while waiting.
+    const source = prefs.providers[setupApp]?.source ?? "automatic";
+    const inUse = ready && (source === "local" || source === "automatic");
+    heading.hidden = connected || inUse;
+    heading.textContent = ready ? "Use your " + name + " sign-in" : "Use " + name + " in a terminal";
+    card.querySelector(".setup-steps").hidden = ready;
+    for (const node of card.querySelectorAll(".setup-actions a, .setup-actions code")) node.hidden = ready;
+    cli.hidden = connected || ready && prefs.providers[setupApp]?.source !== "local";
+    const action = $("cli-connect");
+    action.hidden = connected || inUse;
+    action.textContent = ready ? "Use my " + name + " sign-in" : "Open " + name + " sign-in";
+  }
+  const signIn = $("webview-signin");
+  if (signIn) {
+    const session = setup.webview?.[setupApp];
+    const attempt = webviewSignins.get(setupApp);
+    const waiting = attempt?.starting || Boolean(attempt?.ticket);
+    const signedIn = session?.session_present && session.sync_error !== "signed_out";
+    const card = signIn.closest(".setup-method");
+    card.querySelector("h3").hidden = settled && shownMethod === "webview";
+    card.querySelector(".setup-steps").hidden = settled && shownMethod === "webview";
+    signIn.hidden = Boolean(signedIn || attempt?.save);
+    signIn.disabled = Boolean(waiting);
+    $("webview-save").hidden = !attempt?.save;
+    $("webview-save").disabled = Boolean(attempt?.saving);
+    $("webview-google").hidden = Boolean(signedIn || !session?.google_signin_message);
+    $("webview-check").hidden = !session?.session_present;
+    $("webview-signout").hidden = !session?.session_present;
+    $("webview-runtime").hidden = !attempt?.runtimeMissing;
   }
   const api = $("api-reading");
   if (api) {
@@ -1300,15 +1423,128 @@ async function checkConnection(refresh = false, supersede = false) {
   try {
     const data = await pending;
     if (pending !== pendingConnection) return;
-    const previewChanged = JSON.stringify([setup.preview, setup.cli]) !== JSON.stringify([data.preview, data.cli]);
+    const previewChanged = JSON.stringify([setup.preview, setup.local_signins]) !== JSON.stringify([data.preview, data.local_signins]);
     setup = data;
     renderUpdateBanner();
     updateConnections();
     if (previewChanged) updatePreview();
+    finishWebviewSignins();
   } catch {
     // The request already reports a closed settings page.
   } finally {
     if (pending === pendingConnection) pendingConnection = undefined;
+  }
+}
+
+async function startWebviewSignin(app) {
+  const source = selectedSource(app) === "automatic" ? "automatic" : "webview";
+  const attempt = { starting: true, source };
+  webviewSignins.set(app.id, attempt);
+  updateConnections();
+  try {
+    const data = await request("api/webview-signin", { id: app.id });
+    if (!data.opened || !data.ticket) throw new Error("Halo could not open the sign-in window.");
+    attempt.ticket = data.ticket;
+    attempt.expires = Date.now() + 16 * 60 * 1000;
+  } catch (error) {
+    attempt.error = error.message;
+  } finally {
+    attempt.starting = false;
+    updateConnections();
+  }
+  if (attempt.ticket) void checkConnection(false, true);
+}
+
+function finishWebviewSignins() {
+  for (const [id, attempt] of webviewSignins) {
+    if (!attempt.ticket) continue;
+    const session = setup.webview?.[id];
+    const result = session?.signin?.ticket === attempt.ticket && session.signin.status;
+    const connected = result === "connected" && session.session_present && session.sampled_at;
+    if ((!result || result === "pending" || result === "connected" && !connected) && Date.now() < attempt.expires) continue;
+    delete attempt.ticket;
+    if (connected) {
+      attempt.save = true;
+      const app = catalog.find(app => app.id === id);
+      if (!saving) void saveWebviewConnection(app);
+    } else if (result === "cancelled") {
+      attempt.note = "Sign-in cancelled.";
+    } else {
+      attempt.runtimeMissing = result === "runtime_missing";
+      attempt.error = {
+        runtime_missing: "Install the Microsoft Edge WebView2 Runtime to sign in inside Halo.",
+        loader_missing: "Halo couldn’t load WebView2. Extract all the files from the Halo ZIP and try again.",
+        busy: "Wait for the usage check to finish, then try signing in again.",
+      }[result] ?? "Halo couldn’t finish signing in. Try again.";
+    }
+    updateConnections();
+  }
+}
+
+async function saveWebviewConnection(app) {
+  const attempt = webviewSignins.get(app.id);
+  if (saving || !attempt?.save) return;
+  saving = true;
+  attempt.saving = true;
+  $("save").disabled = true;
+  $("discard").disabled = true;
+  try {
+    for (let retry = 0; ; retry++) {
+      const current = await request("api/state");
+      const session = current.setup.webview?.[app.id];
+      if (!session?.session_present || session.sync_error === "signed_out") {
+        attempt.save = false;
+        throw new Error("Sign in inside Halo again to save this connection.");
+      }
+      const connect = preferences => {
+        if (!preferences.visible.includes(app.id)) preferences.visible.push(app.id);
+        preferences.providers[app.id] = { ...preferences.providers[app.id], source: attempt.source };
+      };
+      connect(current.preferences);
+      try {
+        const saved = await request("api/preferences", { revision: current.revision, preferences: current.preferences });
+        if (dirty) {
+          connect(prefs);
+          // Keep an older draft revision if another tab changed its base.
+          if (current.revision === revision) revision = saved.revision;
+        } else {
+          prefs = saved.preferences;
+          revision = saved.revision;
+        }
+        webviewSignins.delete(app.id);
+        // Resume the itinerary after this pass lands its first Connected stamp.
+        if (view === "setup" && shownMethod === "webview" && shownLeg === app.id && pickedLeg === app.id) pickedLeg = undefined;
+        if (view === "widget" || view === "library") renderApps();
+        updatePreview();
+        break;
+      } catch (error) {
+        if (error.httpStatus !== 409 || retry) throw error;
+      }
+    }
+  } catch (error) {
+    attempt.error = error.message;
+  } finally {
+    attempt.saving = false;
+    saving = false;
+    $("save").disabled = !dirty;
+    $("discard").disabled = false;
+    updateConnections();
+  }
+}
+
+async function webviewAction(app, route) {
+  try {
+    const data = await request(route, { id: app.id, source: "webview" });
+    pendingConnection = undefined;
+    setup = data;
+    if (route === "api/webview-signout") webviewSignins.delete(app.id);
+    updateConnections();
+    updatePreview();
+    if (setupApp === app.id) {
+      $("setup-result").textContent = route === "api/check-usage" ? "Checking usage inside Halo…" : "Signed out inside Halo.";
+    }
+  } catch (error) {
+    if (setupApp === app.id && !(error instanceof SettingsClosed)) $("setup-result").textContent = error.message;
   }
 }
 
@@ -1473,7 +1709,11 @@ async function request(route, body) {
     throw new SettingsClosed("Settings page closed", { cause });
   }
   $("load-error").hidden = true;
-  if (!response.ok) throw new Error(data.error ?? "Halo could not save the change.");
+  if (!response.ok) {
+    const error = new Error(data.error ?? "Halo could not save the change.");
+    error.httpStatus = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -1646,6 +1886,9 @@ function refreshPage() {
 setInterval(() => {
   if (view === "setup") refreshPage();
 }, 5000);
+setInterval(() => {
+  if ([...webviewSignins.values()].some(attempt => attempt.ticket)) void checkConnection();
+}, 1200);
 setInterval(() => {
   if (view !== "setup") refreshPage();
 }, 30_000);

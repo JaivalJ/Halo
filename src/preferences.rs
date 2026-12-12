@@ -13,7 +13,7 @@ pub enum Alerts { Off, At80, #[default] At90 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Click { #[default] Automatic, Browser, Chat, Desktop, PerplexityApp, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Source { #[default] Automatic, Local, Browser, Api, File, Shortcut }
+pub enum Source { #[default] Automatic, Local, Browser, Webview, Api, File, Shortcut }
 
 macro_rules! settings_values {
     ($type:ident, $($item:ident = $key:literal),+ $(,)?) => {
@@ -34,7 +34,8 @@ settings_values!(Summary, Weekly = "weekly", Session = "session", Tightest = "ti
 settings_values!(Alerts, Off = "off", At80 = "80", At90 = "90");
 settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop",
     PerplexityApp = "perplexity-app", Cli = "cli", None = "none");
-settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Api = "api", File = "file", Shortcut = "shortcut");
+settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Webview = "webview",
+    Api = "api", File = "file", Shortcut = "shortcut");
 
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct ProviderSettings {
@@ -206,6 +207,7 @@ pub fn sources(id: &str) -> &'static [Source] {
     match id {
         "claude" | "codex" => &[Automatic, Local, Browser, File, Shortcut],
         "muse" | "gemini" => &[Automatic, Browser, File, Shortcut],
+        _ if crate::webview::supports(id) => &[Automatic, Webview, Browser, File, Shortcut],
         _ if providers::has_web_usage(id) => &[Automatic, Browser, File, Shortcut],
         _ if providers::accounts::supports(id) => &[Automatic, Api, File, Shortcut],
         _ => &[Automatic, File, Shortcut],
@@ -214,12 +216,32 @@ pub fn sources(id: &str) -> &'static [Source] {
 
 pub fn allows_browser(id: &str, prefs: &Preferences) -> bool {
     prefs.enabled(id) && sources(id).contains(&Source::Browser)
-        && matches!(prefs.provider(id).source, Source::Automatic | Source::Browser)
+        && matches!(effective_source(id, prefs.provider(id).source), Source::Automatic | Source::Browser)
+}
+
+pub fn effective_source(id: &str, source: Source) -> Source {
+    if source == Source::Automatic && crate::webview::automatic_ready(id) { Source::Webview } else { source }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webview_source_round_trips_for_supported_providers() {
+        let supported = ["perplexity", "grok", "le-chat", "cursor"];
+        let ids = supported.into_iter().chain(["claude", "kimi"]).collect::<Vec<_>>();
+        let providers: serde_json::Map<_, _> = ids.iter()
+            .map(|id| (id.to_string(), json!({"source": "webview"}))).collect();
+        let prefs = Preferences::parse(json!({"visible": ids, "providers": providers}), Value::Null);
+        for id in supported {
+            assert_eq!(prefs.provider(id).source, Source::Webview);
+            assert!(!allows_browser(id, &prefs));
+        }
+        assert_eq!(prefs.provider("claude").source, Source::Automatic);
+        assert_eq!(prefs.provider("kimi").source, Source::Automatic);
+        assert!(Preferences::parse(prefs.to_json(), Value::Null) == prefs);
+    }
 
     #[test]
     fn alert_and_update_preferences_default_and_round_trip() {

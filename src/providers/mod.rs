@@ -74,10 +74,6 @@ impl Usage {
     pub fn new(plan: Option<String>, limits: Vec<Limit>) -> Self {
         Self { plan, limits, sampled_at: None }
     }
-
-    pub fn browser_needs_refresh(&self, now: i64) -> bool {
-        self.sampled_at.is_some_and(|at| now.saturating_sub(at) > 3600)
-    }
 }
 
 /// Glyph drawn inside the provider's ring.
@@ -127,28 +123,32 @@ pub fn is_builtin(id: &str) -> bool {
 }
 
 pub fn usage_from(provider: &dyn Provider, source: crate::preferences::Source) -> Result<Usage, String> {
+    usage_from_with_web(provider, source, cached::web)
+}
+
+fn usage_from_with_web(
+    provider: &dyn Provider, source: crate::preferences::Source,
+    browser: impl FnOnce(&str) -> Result<Usage, String>,
+) -> Result<Usage, String> {
     use crate::preferences::Source;
     match source {
-        Source::Automatic if provider.id() == "claude" => {
-            let browser = cached::web("claude");
-            if browser.as_ref().is_ok_and(|usage| claude::current_browser_reading(usage, crate::timefmt::now())) {
-                browser
-            } else {
-                provider.fetch().or_else(|local| browser.map_err(|_| local))
-            }
-        }
-        Source::Automatic if provider.id() == "codex" => provider.fetch().or_else(|local| {
-            cached::web(provider.id()).map_err(|_| local)
+        Source::Automatic if prefers_local(provider.id()) => provider.fetch().or_else(|local| {
+            browser(provider.id()).map_err(|_| local)
         }),
         Source::Local => provider.fetch(),
         Source::Api => accounts::fetch(provider.id()),
         Source::Browser if matches!(provider.id(), "muse" | "gemini") => provider.fetch(),
-        Source::Browser => cached::web(provider.id()),
+        Source::Browser => browser(provider.id()),
+        Source::Webview => crate::webview::usage(provider.id()),
         Source::File => cached::file(provider.id()),
         Source::Shortcut => Ok(Usage::new(None, vec![])),
         Source::Automatic if has_automatic_usage(provider.id()) => provider.fetch(),
         Source::Automatic => Ok(Usage::new(None, vec![])),
     }
+}
+
+pub fn prefers_local(id: &str) -> bool {
+    matches!(id, "claude" | "codex")
 }
 
 pub fn has_automatic_usage(id: &str) -> bool {
@@ -174,7 +174,41 @@ pub fn config_dir(env_var: &str, default_sub: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod config_tests {
+mod tests {
+    use super::*;
+    use crate::preferences::Source;
+
+    struct Account(&'static str, bool);
+
+    impl Provider for Account {
+        fn id(&self) -> &'static str { self.0 }
+        fn name(&self) -> &'static str { self.0 }
+        fn fetch(&self) -> Result<Usage, String> {
+            if self.1 { Ok(Usage::new(None, vec![Limit::percent("Weekly", 20.0, None)])) }
+            else { Err("Local usage unavailable".into()) }
+        }
+    }
+
+    #[test]
+    fn automatic_prefers_local_accounts_even_when_chrome_has_a_fresh_reading() {
+        for id in ["claude", "codex"] {
+            let browser = |provider_id: &str| {
+                assert_eq!(provider_id, id);
+                let mut reading = Usage::new(None, vec![Limit::percent("Weekly", 50.0, None)]);
+                reading.sampled_at = Some(crate::timefmt::now());
+                Ok(reading)
+            };
+            let local = usage_from_with_web(&Account(id, true), Source::Automatic, browser).unwrap();
+            assert!(local.sampled_at.is_none());
+            let fallback = usage_from_with_web(&Account(id, false), Source::Automatic, browser).unwrap();
+            assert!(fallback.sampled_at.is_some());
+            let explicit = usage_from_with_web(&Account(id, true), Source::Browser, browser).unwrap();
+            assert!(explicit.sampled_at.is_some());
+            let failed = usage_from_with_web(&Account(id, false), Source::Automatic, |_| Err("No Chrome reading".into()));
+            assert_eq!(failed.err().as_deref(), Some("Local usage unavailable"));
+        }
+    }
+
     #[test]
     fn empty_config_override_uses_the_default_directory() {
         const TEST_OVERRIDE: &str = "HALO_TEST_EMPTY_ACCOUNT_DIRECTORY";

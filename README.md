@@ -7,16 +7,17 @@ Halo is a small, always-on-top Windows widget that shows how much usage you have
 ## What you need
 
 - Windows 10 or 11.
-- Google Chrome for usage tracking on most chat apps.
+- Google Chrome for apps you connect through the extension.
+- The Microsoft Edge WebView2 Runtime for apps you connect inside Halo.
 - Claude Code or the Codex command-line tool if you want to track those accounts through a terminal sign-in. Both are optional.
 
 ## Get started (about 5 minutes)
 
-1. Download the Windows ZIP from [Releases](https://github.com/JaivalJ/Halo/releases/latest). Right-click the ZIP and choose **Extract All**. Keep the `extension` folder next to `Halo.exe`.
+1. Download the Windows ZIP from [Releases](https://github.com/JaivalJ/Halo/releases/latest). Right-click the ZIP and choose **Extract All**. Keep the extracted files and folders together.
 
    Halo isn’t code-signed, so Windows SmartScreen may warn you the first time you open it. Choose **More info**, then **Run anyway**. To check the download, compare it with `SHA256SUMS.txt` from the same release.
 2. Open `Halo.exe` and choose **Install** (recommended) or **Keep portable**. Install copies Halo and its bundled extension to your Windows user folder, adds a Start menu shortcut and an Installed apps entry, and keeps your start-with-Windows setting if you enabled it. Keep portable runs the app from the folder you extracted. Both choices register Halo with Chrome so the extension can send readings to the widget. When Halo opens, the widget appears at the edge of your screen and Settings opens to **Set up** in your default browser.
-3. Add the Halo extension to Chrome. Most chat apps (Gemini, Perplexity, Cursor and others) can only be read this way, so do it once even if you mainly use a terminal.
+3. If an app you want to track uses Chrome, add the Halo extension once in that Chrome profile. Gemini, Kimi, and Muse use the extension.
    1. Type `chrome://extensions` in Chrome’s address bar.
    2. Turn on **Developer mode** (top right).
    3. Choose **Load unpacked** (top left) and select the `extension` folder shown in **Set up**. If you kept Halo portable, use the folder next to the `Halo.exe` you opened.
@@ -27,13 +28,13 @@ Halo is a small, always-on-top Windows widget that shows how much usage you have
 
    | App | How Halo reads it | What you do |
    | --- | --- | --- |
-   | ChatGPT / Codex | Codex command-line sign-in or Chrome | Use your existing Codex sign-in, open the Codex sign-in from Halo, or open Codex usage in Chrome and sign in. |
-   | Claude | Claude Code sign-in or Chrome | Use your existing Claude Code sign-in, open the Claude Code sign-in from Halo, or sign in to Claude in Chrome and open its usage settings. |
+   | ChatGPT / Codex | Existing file-based Codex sign-in first, Chrome as fallback | Use the sign-in saved by Codex desktop or CLI. For Chrome, open Codex usage and sign in. |
+   | Claude | Existing Claude Code sign-in first, Chrome as fallback | Use your existing Claude Code sign-in. For Chrome, sign in to Claude and open its usage settings. |
    | Gemini | Chrome | Open a signed-in Gemini chat or the Gemini usage page. |
-   | Perplexity | Chrome | Open Perplexity and sign in. |
-   | Cursor | Chrome | Sign in to Cursor and open the usage dashboard. |
-   | Grok | Chrome | Open Grok and sign in. Halo reads the free-tier limits Grok reports. |
-   | Mistral Le Chat | Chrome | Open Le Chat and sign in. |
+   | Perplexity | Inside Halo or Chrome | Sign in to Perplexity. |
+   | Cursor | Inside Halo or Chrome | Sign in to Cursor. If using Chrome, open the usage dashboard. |
+   | Grok | Inside Halo or Chrome | Sign in to Grok. Halo reads the free-tier limits Grok reports. |
+   | Mistral Le Chat | Inside Halo or Chrome | Sign in to Le Chat. |
    | Kimi | Chrome | Sign in to Kimi and open the subscription page with the usage meter visible. |
    | Muse | Chrome | Open Muse and sign in. |
    | Developer APIs | API key | Pick the API tracker, follow its key link, and paste your provider key. |
@@ -43,9 +44,15 @@ Halo is a small, always-on-top Windows widget that shows how much usage you have
 
 WinGet support is coming soon.
 
+### Sign in inside Halo
+
+In **Set up**, choose Perplexity, Grok, Mistral Le Chat, or Cursor and click **Sign in inside Halo**. If the pass shows Chrome first, choose **Sign in inside Halo instead**. Sign in in the window that opens. Halo adds the app to your widget after it receives its first usage reading. If you normally sign in with Google, use email where available or connect through Chrome.
+
+This connection uses the Microsoft Edge WebView2 Runtime. If it’s missing, use the download link shown on the app’s pass. Halo keeps a separate session and its readings on this PC under `%LOCALAPPDATA%\Halo\WebView2\<provider>`. Use **Check usage** for a fresh reading or **Sign out** to delete that app’s Halo session and saved readings. With **Automatic**, Halo can use your signed-in Chrome tab after you sign out inside Halo.
+
 ### Uninstall
 
-Open Windows **Installed apps**, find **Halo**, and uninstall it, or right-click the widget, open **Settings**, and uninstall Halo from **Widget**. You can also choose to delete your settings, saved readings, and saved API keys. For a portable copy, use the **Widget** option to clear its Windows registration, then delete the extracted folder.
+Open Windows **Installed apps**, find **Halo**, and uninstall it, or right-click the widget, open **Settings**, and uninstall Halo from **Widget**. You can also choose to delete your settings, saved readings, saved API keys, and sessions inside Halo. For a portable copy, use the **Widget** option to clear its Windows registration, then delete the extracted folder.
 
 Open `chrome://extensions` and remove the Halo extension from each Chrome profile where you loaded it.
 
@@ -65,7 +72,7 @@ Open `chrome://extensions` and remove the Halo extension from each Chrome profil
 
 ### An app says “Not signed in”. What should I do?
 
-Sign in to the account you want to track. If you chose Chrome, use the profile with the Halo extension and open the app’s page. If you chose Claude Code or Codex, finish signing in through that tool on this PC. Return to **Set up** to check the connection.
+Sign in to the account you want to track. If you chose Chrome, use the profile with the Halo extension and open the app’s page. If you chose **Sign in inside Halo**, reopen it from the app’s pass. If you chose Claude Code or Codex, finish signing in through that tool on this PC. Return to **Set up** to check the connection.
 
 ### Why does Halo say the extension was not detected?
 
@@ -92,6 +99,8 @@ Right-click the widget and choose **Exit**. Download and extract the new ZIP. If
 ## Privacy
 
 Halo stores preferences and usage readings on your PC in `%APPDATA%\Halo`. Windows encrypts saved API keys for your Windows account. The extension sends usage and sync status to the local widget. For Muse, that can include reply status and a short excerpt used as a widget label. Halo makes usage requests only to the providers you connect. The optional update check contacts `api.github.com` and is off by default. Halo collects no telemetry.
+
+Halo can reuse your local Claude Code and Codex sign-ins to request account usage from Anthropic and OpenAI, respectively. Halo reads these sign-ins in place. **Sign in inside Halo** stores its own WebView2 sessions on this PC.
 
 Each time Halo starts, including when you run it as a portable app, it registers itself in your Windows account’s registry so the Chrome extension can reach the local widget. [Privacy policy](https://github.com/JaivalJ/Halo/blob/main/PRIVACY.md)
 
@@ -154,12 +163,12 @@ Some developer platforms, including the Perplexity API and Gemini API, only show
 
 In **Apps**, you can let Halo select the source for an app’s usage, choose a specific source where available, follow a local usage file, or use the tile as a shortcut. Browser, desktop, and terminal versions of an app can share an account allowance. Halo shows the limits the provider reports.
 
-- Claude uses a fresh Chrome reading first. It tries the Claude Code account when the browser reading ages out or the five-hour window resets. If Anthropic rate limits Claude Code usage requests, Halo waits and honors any longer retry delay from Anthropic. Chrome sync needs an account response that lists exactly one Claude organization.
-- ChatGPT / Codex shows the usage windows OpenAI reports. By default, Halo tries the Codex CLI account first, then falls back to signed-in Chrome. If you had separate ChatGPT and Codex tiles, Halo keeps the Codex tile’s order and settings.
+- Claude uses the existing Claude Code sign-in first, then falls back to Chrome. If Anthropic rate limits Claude Code usage requests, Halo waits and honors any longer retry delay from Anthropic. Chrome sync needs an account response that lists exactly one Claude organization.
+- ChatGPT / Codex shows the usage windows OpenAI reports. By default, Halo uses the sign-in saved by Codex desktop or CLI first, then falls back to Chrome. If you had separate ChatGPT and Codex tiles, Halo keeps the Codex tile’s order and settings.
 - Gemini shows the five-hour and weekly meters Google reports for your plan. [Gemini Apps Help](https://support.google.com/gemini/answer/16275805)
 - Muse sends usage and reply status through the Chrome extension.
 - Cursor shows included usage and any separate model pools returned by your signed-in dashboard.
-- Perplexity and Mistral Le Chat show the remaining counts the provider returns for each feature. Perplexity reads usage from Chrome while you work in the desktop app, Comet, or the browser.
+- Perplexity and Mistral Le Chat show the remaining counts the provider returns for each feature. You can read Perplexity usage while you work in the desktop app, Comet, or the browser.
 - Kimi reads membership credit usage from the signed-in subscription page. Keep the meter visible while it syncs. Refresh the page for a new sample if the displayed reading stays the same. [Kimi subscription page](https://www.kimi.com/membership/subscription?tab=quota), [Kimi membership help](https://www.kimi.com/en/help/membership/membership-account-query)
 - Grok reads free-tier limits. For plans without those fields, use a shortcut or a local usage file.
 
@@ -172,11 +181,11 @@ You can also choose what opens when you click a tile. By default, Claude Code an
 
 ## Build from source
 
-Build with stable Rust on Windows using `cargo build --release --locked`. Set `CARGO_TARGET_DIR` before building to keep build files out of a synced checkout. `tools/package.ps1` builds the portable ZIP with Halo and the Chrome extension.
+Build with stable Rust on Windows using `cargo build --release --locked`. Set `CARGO_TARGET_DIR` before building to keep build files out of a synced checkout. `tools/package.ps1` builds the portable ZIP with Halo and the Chrome extension. On x64 GNU it also includes the matching `WebView2Loader.dll`. MSVC links the loader into Halo.
 
 Run `cargo test --locked` and the Node fixtures in `tests` to check settings, layouts, and browser-to-app data. After changing a logo PNG, run `python tools/make-brand-pixels.py` with Pillow installed to regenerate the desktop and settings logos.
 
-The desktop widget has no embedded browser. Browser launches, API requests, and the temporary settings server run in separate processes that exit when their work finishes. Chrome updates refresh local readings without repeating API requests.
+Halo runs WebView2 sign-in and usage checks in separate worker processes. Browser launches, API requests, and the temporary settings server also run separately from the desktop widget. Chrome updates refresh local readings without repeating API requests.
 
 Browser adapter protocol references include the Cursor usage response and notes on provider usage endpoints. [Cursor current-period response](https://github.com/stablyai/orca/issues/31803), [Provider usage endpoint notes](https://github.com/finch-technology-enterprise/ai-usage-monitor-chrome#how-it-works)
 

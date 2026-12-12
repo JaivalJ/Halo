@@ -6,7 +6,9 @@ This policy covers the Halo Windows widget and its bundled Chrome extension. Hal
 
 The Chrome extension reads usage information from connected AI sites where you are signed in. It sends usage counts, percentages, plan names, reset times, and sync status only to the Halo app on your PC. For Muse it can also send reply status and a short excerpt from the start of a reply for the widget label. The extension uses Chrome’s existing sign-in with the provider and keeps cookies, tokens, and API keys in the browser. It tells the local Halo Settings page which extension version is running.
 
-The Windows widget reads the usage sources you select. These can include desktop or command-line sign-ins, local activity events, usage files you choose, or a supported provider’s API.
+The Windows widget reads the usage sources you select. These can include local activity events, usage files you choose, or a supported provider’s API. For Claude and ChatGPT / Codex, Halo can read the existing Claude Code and file-based Codex sign-ins in place. Halo uses them only to request plan usage from Anthropic and OpenAI, respectively.
+
+If you choose **Sign in inside Halo** for Perplexity, Grok, Mistral Le Chat, or Cursor, Microsoft Edge WebView2 stores that provider’s session and site cookies in a dedicated profile under `%LOCALAPPDATA%\Halo\WebView2\<provider>`. WebView2 sends the session cookies to the provider when it checks sign-in and reads usage. Halo keeps the resulting usage limits, any reported plan name and reset times, and sync status on your PC. Your Edge, Chrome, and other apps’ profiles are separate.
 
 ## Network requests
 
@@ -20,7 +22,7 @@ On each start, including in portable mode, Halo registers itself as a Chrome nat
 
 ## Stop sync or delete data
 
-Disconnect a provider in Halo Settings to stop Halo’s usage requests. Remove the extension at `chrome://extensions` to stop all extension sync. Uninstall from Windows **Installed apps** or the **Widget** tab in Halo Settings, and choose to delete Halo’s local data to remove preferences, saved readings, and saved API keys. Use the **Widget** tab for portable copies, then delete the extracted folder.
+Disconnect a provider in Halo Settings to stop Halo’s usage requests. **Sign out** for an inside-Halo connection deletes that provider’s WebView2 session and its cached readings. Remove the extension at `chrome://extensions` to stop all extension sync. Uninstall from Windows **Installed apps** or the **Widget** tab in Halo Settings, and choose to delete Halo’s local data to remove preferences, saved readings, saved API keys, and the WebView2 folder. Use the **Widget** tab for portable copies, then delete the extracted folder.
 
 ## Contact
 

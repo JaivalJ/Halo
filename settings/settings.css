@@ -267,6 +267,7 @@ body.has-unsaved .workspace { padding-bottom: 115px; }
 }
 .setup-method > :is(h3, p) + :is(p, .setup-steps, form), .setup-method .setup-actions, .usage-address { margin-top: 10px; }
 .setup-method h3 + .setup-steps { margin-top: 8px; }
+.setup-steps + .step-note { margin-top: 12px; margin-inline-start: 33px; }
 .setup-method .quiet { padding-inline: 4px; }
 .setup-method .provider-link { display: inline-flex; gap: 4px; align-items: center; }
 .setup-method .provider-link svg { width: 16px; height: 16px; }
@@ -292,6 +293,8 @@ details[open] > summary svg { transform: rotate(90deg); }
 
 #your-apps-title { margin-bottom: 12px; }
 #setup-app-list, .widget-group { display: grid; gap: 10px; }
+#setup-app-list .app-label { min-width: 0; }
+#setup-app-list .app-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-pass {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 108px;

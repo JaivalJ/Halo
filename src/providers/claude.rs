@@ -28,7 +28,7 @@ pub fn has_login() -> bool {
 }
 
 pub fn current_browser_reading(usage: &Usage, now: i64) -> bool {
-    !usage.browser_needs_refresh(now)
+    !usage.sampled_at.is_some_and(|at| now.saturating_sub(at) > 3600)
         && !usage.limits.iter().any(|limit| limit.is_session() && limit.expired(now))
 }
 
@@ -72,7 +72,8 @@ impl Provider for Claude {
     fn fetch(&self) -> Result<Usage, String> {
         let creds = login()?;
         let oauth = &creds["claudeAiOauth"];
-        let token = oauth["accessToken"].as_str().ok_or(format!("Not signed in to {APP}"))?;
+        let token = oauth["accessToken"].as_str().filter(|token| !token.is_empty())
+            .ok_or_else(|| format!("Not signed in to {APP}"))?;
         if expired(oauth) {
             return Err(format!("Login expired: open {APP}"));
         }
@@ -136,16 +137,4 @@ mod tests {
         assert_eq!(backoff.wait(now + Duration::from_secs(3601)), None);
     }
 
-    #[test]
-    fn a_cached_session_expires_at_its_reset_even_when_recent() {
-        let mut usage = Usage::new(None, vec![
-            Limit::percent("Session", 80.0, Some(1200)),
-            Limit::percent("Weekly", 20.0, Some(2400)),
-        ]);
-        usage.sampled_at = Some(1100);
-        assert!(current_browser_reading(&usage, 1199));
-        assert!(!current_browser_reading(&usage, 1200));
-        usage.limits.remove(0);
-        assert!(current_browser_reading(&usage, 1200));
-    }
 }

@@ -7,8 +7,34 @@ const vm = require("node:vm");
 
 const root = path.resolve(__dirname, "..");
 const script = fs.readFileSync(path.join(root, "extension/web-usage.js"), "utf8");
+const webviewProbe = fs.readFileSync(path.join(root, "src/webview/probe.js"), "utf8");
+const perplexityFixture = require("./fixtures/perplexity.json");
+const webviewFixtures = require("./fixtures/webview-usage.json");
 const reset = "2026-12-13T02:22:27Z";
 const resetSeconds = Date.parse(reset) / 1000;
+
+async function runWebviewProbe(id, responses) {
+  const calls = [];
+  const requests = [];
+  const messages = [];
+  const decoder = fs.readFileSync(path.join(root, "src/webview", id + ".js"), "utf8");
+  const window = { chrome: { webview: { postMessage: value => messages.push(JSON.parse(JSON.stringify(value))) } } };
+  vm.runInNewContext(webviewProbe + "(" + decoder + ")", {
+    AbortSignal, window,
+    fetch: async (url, options) => {
+      assert.equal(options.credentials, "same-origin");
+      assert.equal(options.redirect, "manual");
+      assert.match(url, /^\/[^/]/);
+      calls.push(url);
+      requests.push(options);
+      const response = responses[url];
+      if (typeof response === "number") return { ok: false, status: response };
+      return { ok: response !== undefined, json: async () => response };
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  return { calls, requests, messages };
+}
 
 async function read(host, responses, enabled = true, page = "/", elements = []) {
   const calls = [];
@@ -40,33 +66,32 @@ async function read(host, responses, enabled = true, page = "/", elements = []) 
 async function main() {
   const noAccess = await read("cursor.com", {}, false);
   assert.deepEqual(noAccess.calls, []);
-  const cursor = await read("cursor.com", {
-    "/api/dashboard/get-current-period-usage": {
-      billingCycleEnd: reset, planUsage: { totalPercentUsed: 12, autoPercentUsed: 7, apiPercentUsed: 0 },
-    },
-  });
+  const cursor = await read("cursor.com", webviewFixtures.cursor.responses);
   assert.equal(cursor.calls[0][1].method, "POST");
   assert.deepEqual(cursor.messages[0].limits, [
     { label: "Included usage", used_percent: 12, resets_at: resetSeconds },
     { label: "Cursor models", used_percent: 7, resets_at: resetSeconds },
     { label: "Other models", used_percent: 0, resets_at: resetSeconds },
   ]);
-  const older = await read("www.cursor.com", {
-    "/api/usage-summary": { membershipType: "pro", individualUsage: { plan: { totalPercentUsed: 22 } } },
-  });
+  const older = await read("www.cursor.com", webviewFixtures["cursor-summary"].responses);
   assert.equal(older.calls.length, 2);
   assert.equal(older.messages[0].plan, "pro");
   const perplexity = await read("www.perplexity.ai", {
-    "/rest/rate-limit/all": {
-      remaining_pro: 23, remaining_research: 0, remaining_labs: -1,
-      free_queries: { remaining_detail: { remaining: 5 } },
-    },
+    "/rest/rate-limit/all": perplexityFixture.response,
   });
-  assert.deepEqual(perplexity.messages[0].limits, [
-    { label: "Pro search", remaining: 23 },
-    { label: "Deep Research", remaining: 0 },
-    { label: "Free queries", remaining: 5 },
-  ]);
+  assert.deepEqual(perplexity.messages[0].limits, perplexityFixture.limits);
+  const perplexityResponses = { "/rest/rate-limit/all": perplexityFixture.response };
+  const guest = await runWebviewProbe("perplexity", { ...perplexityResponses, "/api/auth/session": {} });
+  assert.deepEqual(guest.calls, ["/api/auth/session"]);
+  assert.deepEqual(guest.messages, [{ error: "signed_out", detail: "authentication" }]);
+  const signedIn = await runWebviewProbe("perplexity", {
+    ...perplexityResponses, "/api/auth/session": { user: { id: "fixture-only" } },
+  });
+  assert.deepEqual(signedIn.calls, ["/api/auth/session", "/rest/rate-limit/all"]);
+  assert.deepEqual(signedIn.messages, [{ quota: {
+    remaining_pro: 23, remaining_research: 0, remaining_labs: -1,
+    remaining_agentic_research: null, remaining_free: 5,
+  } }]);
   const id = "00000000-0000-0000-0000-000000000000";
   const claude = await read("claude.ai", {
     "/api/organizations": [{ uuid: id }],
@@ -90,14 +115,34 @@ async function main() {
   ]);
   const badShape = { type: "sync-error", error: "unreadable", detail: "invalid_response" };
   assert.deepEqual((await read("grok.com", { "/rest/usage/free-usage-gates": {} })).messages, [badShape]);
-  const grok = await read("grok.com", {
-    "/rest/usage/free-usage-gates": { chat: { allowance: 5, remaining: 2 }, build: { allowance: 0, remaining: 0 } },
-  });
+  const grok = await read("grok.com", webviewFixtures.grok.responses);
   assert.deepEqual(grok.messages[0].limits, [{ label: "Chat", remaining: 2, max: 5 }]);
-  const mistral = await read("chat.mistral.ai", {
-    "/api/trpc/user.limits": { json: [2, 0, [[{ message_send: { remainingPoints: 5, points: 5 } }]]] },
-  });
+  const mistral = await read("chat.mistral.ai", webviewFixtures["le-chat"].responses);
   assert.deepEqual(mistral.messages[0].limits, [{ label: "Messages", remaining: 5, max: 5 }]);
+  for (const [fixtureId, fixture] of Object.entries(webviewFixtures)) {
+    const id = fixtureId === "cursor-summary" ? "cursor" : fixtureId;
+    const reading = await read(fixture.host, fixture.responses);
+    assert.deepEqual(reading.messages[0].limits, fixture.quota.limits);
+    if (fixture.quota.plan) assert.equal(reading.messages[0].plan, fixture.quota.plan);
+    const probe = await runWebviewProbe(id, fixture.responses);
+    assert.deepEqual(probe.messages, [{ quota: fixture.quota }]);
+    if (id === "cursor") {
+      assert.equal(probe.requests[0].method, "POST");
+      assert.equal(probe.requests[0].body, "{}");
+    }
+  }
+  const embeddedSignedOut = [{ error: "signed_out", detail: "authentication" }];
+  const grokGuest = await runWebviewProbe("grok", {
+    ...webviewFixtures.grok.responses, "/api/auth/session": { status: "unauthenticated" },
+  });
+  assert.deepEqual(grokGuest.calls, ["/api/auth/session"]);
+  assert.deepEqual(grokGuest.messages, embeddedSignedOut);
+  assert.deepEqual((await runWebviewProbe("le-chat", {
+    "/api/trpc/user.limits": [{ error: { json: { code: -32001, data: { code: "UNAUTHORIZED" } } } }],
+  })).messages, embeddedSignedOut);
+  assert.deepEqual((await runWebviewProbe("cursor", {
+    "/api/dashboard/get-current-period-usage": 401, "/api/usage-summary": 403,
+  })).messages, embeddedSignedOut);
   const credits = {
     innerText: "使用量",
     childElementCount: 0,
