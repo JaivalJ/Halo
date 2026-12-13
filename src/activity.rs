@@ -65,7 +65,7 @@ pub fn load(st: &mut [Status]) {
     let Ok(v) = serde_json::from_str::<Value>(&raw) else { return };
     let now = timefmt::now();
     for s in st.iter_mut() {
-        let saved = v[s.name.as_str()].as_array().or_else(|| (s.id == "muse").then(|| v["Atlas"].as_array()).flatten());
+        let saved = v[&s.id[..]].as_array().or_else(|| v[s.name.as_str()].as_array()).or_else(|| (s.id == "muse").then(|| v["Atlas"].as_array()).flatten());
         let Some(items) = saved else { continue };
         s.done = items
             .iter()
@@ -91,7 +91,7 @@ pub fn save(st: &[Status]) {
             .iter()
             .map(|i| json!({ "cli": i.cli, "key": i.key, "label": i.label, "at": i.at, "hwnd": i.hwnd as i64 }))
             .collect();
-        out.insert(s.name.to_string(), Value::Array(items));
+        out.insert(s.id.to_string(), Value::Array(items));
     }
     let path = data_file();
     if let Some(dir) = path.parent() {
