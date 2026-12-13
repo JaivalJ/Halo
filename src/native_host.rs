@@ -112,7 +112,9 @@ fn save(v: &Value) -> bool {
         "updated_at": crate::timefmt::now(),
         "plan": label("plan"),
         "weekly_used_percent": percent("weekly_used_percent"),
-        "weekly_resets_at": v["weekly_resets_at"].as_i64(),
+        "weekly_resets_at": v["weekly_resets_at"].as_i64()
+            .map(|n| if n > 4_102_444_800 { n / 1000 } else { n })
+            .filter(|&n| (1..4_102_444_800).contains(&n)),
         "extra_used_percent": percent("extra_used_percent"),
         "extra_left": label("extra_left"),
     });
