@@ -53,18 +53,33 @@ fn threshold(reading: &Limit, setting: Alerts) -> Option<String> {
     }
 }
 
-fn candidate(
-    id: &str, name: &str, meter: &Limit, sampled_at: i64, now: i64, setting: Alerts, fired: &[MeterKey],
-) -> Option<Alert> {
-    if now.saturating_sub(sampled_at) >= 24 * 60 * 60 || meter.expired(now) { return None; }
-    let usage = threshold(meter, setting)?;
-    let label = if id == "muse" && meter.label.starts_with("Extra tokens") {
+fn meter_label<'a>(id: &str, meter: &'a Limit) -> &'a str {
+    if id == "muse" && meter.label.starts_with("Extra tokens") {
         "Extra tokens"
     } else if meter.is_session() {
         "5-hour"
     } else {
         &meter.label
-    };
+    }
+}
+
+/// Keys with a reset time expire with it. Keys without one (credits, balances) re-arm
+/// once a current reading of the same meter is back under the threshold.
+fn rearmed(key: &MeterKey, rows: &[(&str, &[Limit])], now: i64, setting: Alerts) -> bool {
+    let (id, label, reset) = key;
+    match reset {
+        Some(at) => *at <= now,
+        None => rows.iter().any(|(row, limits)| *row == id.as_str() && limits.iter().any(|meter|
+            meter_label(row, meter) == label.as_str() && threshold(meter, setting).is_none())),
+    }
+}
+
+fn candidate(
+    id: &str, name: &str, meter: &Limit, sampled_at: i64, now: i64, setting: Alerts, fired: &[MeterKey],
+) -> Option<Alert> {
+    if now.saturating_sub(sampled_at) >= 24 * 60 * 60 || meter.expired(now) { return None; }
+    let usage = threshold(meter, setting)?;
+    let label = meter_label(id, meter);
     let key = (id.into(), label.into(), meter.resets_at);
     if fired.contains(&key) { return None; }
     let mut text = format!("{name}: {label} limit {usage}");
@@ -83,10 +98,15 @@ pub unsafe fn refresh(hwnd: HWND) {
     let now = timefmt::now();
     let Some((icon, alert)) = NOTIFICATIONS.with_borrow_mut(|notifications| {
         if notifications.active.is_some() { return None; }
-        notifications.fired.retain(|(_, _, reset)| reset.is_none_or(|at| at > now));
         let prefs = PREFS.lock().unwrap();
         let rows = STATE.lock().unwrap();
-        let alert = crate::visible_rows(&rows, &prefs).into_iter().find_map(|row| {
+        let visible = crate::visible_rows(&rows, &prefs);
+        let fresh: Vec<(&str, &[Limit])> = visible.iter()
+            .filter(|row| row.updated_at.is_some_and(|at| now.saturating_sub(at) < 24 * 60 * 60))
+            .map(|row| (row.id.as_str(), row.limits.as_slice()))
+            .collect();
+        notifications.fired.retain(|key| !rearmed(key, &fresh, now, setting));
+        let alert = visible.into_iter().find_map(|row| {
             let at = row.updated_at?;
             row.limits.iter().find_map(|meter|
                 candidate(&row.id, &row.name, meter, at, now, setting, &notifications.fired))
@@ -198,5 +218,20 @@ mod tests {
         let percent = Limit::percent("Weekly", 80.0, None);
         assert!(threshold(&percent, Alerts::At80).is_some());
         assert!(threshold(&percent, Alerts::At90).is_none());
+    }
+
+    #[test]
+    fn alerts_without_a_reset_rearm_once_a_fresh_reading_is_back_under_the_threshold() {
+        let now = 100_000;
+        let key: MeterKey = ("openai".into(), "Credits".into(), None);
+        let low = Limit { label: "Credits".into(), reading: Reading::Credits(1.0), max: Some(100.0), resets_at: None };
+        let topped = Limit { label: "Credits".into(), reading: Reading::Credits(50.0), max: Some(100.0), resets_at: None };
+        assert!(!rearmed(&key, &[], now, Alerts::At90), "no reading: stay muted");
+        assert!(!rearmed(&key, &[("openai", std::slice::from_ref(&low))], now, Alerts::At90));
+        assert!(rearmed(&key, &[("openai", std::slice::from_ref(&topped))], now, Alerts::At90));
+        assert!(!rearmed(&key, &[("claude", std::slice::from_ref(&topped))], now, Alerts::At90));
+        let windowed: MeterKey = ("claude".into(), "5-hour".into(), Some(now + 1));
+        assert!(!rearmed(&windowed, &[], now, Alerts::At90));
+        assert!(rearmed(&windowed, &[], now + 1, Alerts::At90));
     }
 }

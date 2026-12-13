@@ -1705,6 +1705,12 @@ async function request(route, body) {
     });
     data = route === "api/ping" && response.status === 204 ? null : await response.json();
   } catch (cause) {
+    // A 403 means the page is still live but refused this request (for example, more than 64 KB of preferences).
+    if (response?.status === 403) {
+      const error = new Error("Halo refused the change. It may be too large to save.");
+      error.httpStatus = 403;
+      throw error;
+    }
     $("load-error").hidden = false;
     throw new SettingsClosed("Settings page closed", { cause });
   }
