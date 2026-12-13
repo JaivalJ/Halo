@@ -29,7 +29,7 @@ fn newer(tag: &str, current: &str) -> bool {
 }
 
 fn due(state: &Value, now: i64) -> bool {
-    state["checked_at"].as_i64().is_none_or(|at| now.saturating_sub(at) >= DAY)
+    state["checked_at"].as_i64().is_none_or(|at| at > now || now.saturating_sub(at) >= DAY)
 }
 
 pub fn available() -> Option<(String, String)> {
@@ -68,6 +68,13 @@ pub fn run_worker() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn future_check_time_is_due() {
+        assert!(due(&json!({"checked_at": 2000}), 1000));
+        assert!(!due(&json!({"checked_at": 1000}), 1000 + DAY - 1));
+        assert!(due(&json!({"checked_at": 1000}), 1000 + DAY));
+    }
 
     #[test]
     fn release_versions_compare_as_numbers() {
