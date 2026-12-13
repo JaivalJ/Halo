@@ -154,12 +154,12 @@
       try {
         const response = await fetch(new URL(path, location.origin), {
           credentials: "same-origin",
-          redirect: "error",
+          redirect: "manual",
           cache: "no-store",
           signal: AbortSignal.timeout(15_000),
         });
         const origin = response.url ? new URL(response.url).origin : null;
-        if (response.status === 401 || response.status === 403 || origin === "https://accounts.google.com") {
+        if (response.type === "opaqueredirect" || response.status === 401 || response.status === 403 || origin === "https://accounts.google.com") {
           failure = { error: "signed_out", detail: "authentication" };
         } else if (!response.ok || origin !== location.origin) {
           failure = { error: "unreadable", detail: "http_status" };
