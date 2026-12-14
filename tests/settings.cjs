@@ -989,7 +989,11 @@ async function testBrowser(modulePath) {
           context.clearRect(0, 0, 32, 32);
           context.drawImage(sheet, index * 32, 0, 32, 32, 0, 0, 32, 32);
           const art = context.getImageData(0, 0, 32, 32).data;
-          return hasSheet && art.some((channel, offset) => offset % 4 === 3 && channel > 125);
+          return hasSheet && art.some((alpha, offset) => {
+            if (offset % 4 !== 3 || alpha < 200) return false;
+            const luminance = 0.2126 * art[offset - 3] + 0.7152 * art[offset - 2] + 0.0722 * art[offset - 1];
+            return 255 - (255 - luminance) * alpha / 255 < 180;
+          });
         });
       });
       if (logos.length === 51 && logos.every(Boolean)) break;
