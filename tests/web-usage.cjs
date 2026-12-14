@@ -47,9 +47,10 @@ async function read(host, responses, enabled = true, page = "/", elements = []) 
     setInterval() {},
     fetch: async (url, options) => {
       assert.equal(url.hostname, host);
-      assert.equal(options.redirect, "error");
+      assert.equal(options.redirect, "manual");
       calls.push([url.pathname, options]);
       const data = responses[url.pathname];
+      if (data === "redirect") return { ok: false, status: 0, type: "opaqueredirect" };
       if (typeof data === "number") return { ok: false, status: data };
       return { ok: data !== undefined, json: async () => data };
     },
@@ -110,6 +111,8 @@ async function main() {
   const signedOut = { type: "sync-error", error: "signed_out", detail: "authentication" };
   assert.deepEqual((await read("chatgpt.com", { "/api/auth/session": {} })).messages, [signedOut]);
   assert.deepEqual((await read("claude.ai", { "/api/organizations": 403 })).messages, [signedOut]);
+  // A sign-in redirect (e.g. to Google) means the session ended, not that the page broke.
+  assert.deepEqual((await read("claude.ai", { "/api/organizations": "redirect" })).messages, [signedOut]);
   assert.deepEqual((await read("claude.ai", { "/api/organizations": 502 })).messages, [
     { type: "sync-error", error: "unreadable", detail: "http_status" },
   ]);

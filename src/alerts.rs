@@ -45,16 +45,32 @@ fn read_fired(value: Value) -> Vec<Fired> {
     }).collect()
 }
 
+fn meter_label<'a>(id: &str, meter: &'a Limit) -> &'a str {
+    if id == "muse" && meter.label.starts_with("Extra tokens") { "Extra tokens" } else { &meter.label }
+}
+
+/// Entries with a reset time expire with it. Entries without one (credits, balances) re-arm
+/// once a current reading of the same meter is back under that threshold, so they can alert again.
+fn rearmed(entry: &Fired, rows: &[(&str, &[Limit])], now: i64, thresholds: &[u8]) -> bool {
+    let (id, key, reset, threshold) = entry;
+    match reset {
+        Some(at) => *at <= now,
+        None => {
+            // A legacy entry has no threshold; treat it as the lowest one still selected.
+            let Some(limit) = threshold.or_else(|| thresholds.iter().copied().min()) else { return true };
+            rows.iter().any(|(row, limits)| *row == id.as_str() && limits.iter().any(|meter|
+                pill_windows::key(meter_label(row, meter)) == *key
+                    && meter.used_percent().is_some_and(|used| used < f64::from(limit))))
+        }
+    }
+}
+
 fn candidate(
     id: &str, name: &str, meter: &Limit, sampled_at: i64, now: i64, thresholds: &[u8], fired: &[Fired],
 ) -> Option<Alert> {
     if now.saturating_sub(sampled_at) >= 24 * 60 * 60 || meter.expired(now) { return None; }
     let used = meter.used_percent()?;
-    let label = if id == "muse" && meter.label.starts_with("Extra tokens") {
-        "Extra tokens"
-    } else {
-        &meter.label
-    };
+    let label = meter_label(id, meter);
     let key = pill_windows::key(label);
     let crossed: Vec<_> = thresholds.iter().copied().filter(|&threshold| {
         used >= f64::from(threshold) && !fired.iter().any(|(app, label, reset, previous)| {
@@ -79,9 +95,14 @@ pub unsafe fn refresh(hwnd: HWND) {
     let now = timefmt::now();
     let Some((icon, alert)) = NOTIFICATIONS.with_borrow_mut(|notifications| {
         if notifications.active.is_some() { return None; }
-        notifications.fired.retain(|(_, _, reset, _)| reset.is_none_or(|at| at > now));
         let rows = STATE.lock().unwrap();
-        let alert = crate::visible_rows(&rows, &prefs).into_iter().find_map(|row| {
+        let visible = crate::visible_rows(&rows, &prefs);
+        let fresh: Vec<(&str, &[Limit])> = visible.iter()
+            .filter(|row| row.updated_at.is_some_and(|at| now.saturating_sub(at) < 24 * 60 * 60))
+            .map(|row| (row.id.as_str(), row.limits.as_slice()))
+            .collect();
+        notifications.fired.retain(|entry| !rearmed(entry, &fresh, now, &prefs.alerts));
+        let alert = visible.into_iter().find_map(|row| {
             let at = row.updated_at?;
             row.limits.iter().find_map(|meter|
                 candidate(&row.id, &row.name, meter, at, now, &prefs.alerts, &notifications.fired))
@@ -207,5 +228,22 @@ mod tests {
         assert_eq!(alert(&meter).unwrap().crossed[0].3, Some(80));
         meter.reading = Reading::Credits(1.5);
         assert_eq!(alert(&meter).unwrap().crossed[1].3, Some(90));
+    }
+
+    #[test]
+    fn alerts_without_a_reset_rearm_once_a_fresh_reading_is_back_under_the_threshold() {
+        let now = 100_000;
+        let entry: Fired = ("openai".into(), pill_windows::key("Credits"), None, Some(90));
+        let low = Limit { label: "Credits".into(), reading: Reading::Credits(5.0), max: Some(100.0), resets_at: None };
+        let topped = Limit { label: "Credits".into(), reading: Reading::Credits(50.0), max: Some(100.0), resets_at: None };
+        assert!(!rearmed(&entry, &[], now, &[90]), "no reading: stay muted");
+        assert!(!rearmed(&entry, &[("openai", std::slice::from_ref(&low))], now, &[90]));
+        assert!(rearmed(&entry, &[("openai", std::slice::from_ref(&topped))], now, &[90]));
+        assert!(!rearmed(&entry, &[("claude", std::slice::from_ref(&topped))], now, &[90]));
+        let legacy: Fired = ("openai".into(), pill_windows::key("Credits"), None, None);
+        assert!(rearmed(&legacy, &[("openai", std::slice::from_ref(&topped))], now, &[80, 90]));
+        let windowed: Fired = ("claude".into(), "session".into(), Some(now + 1), Some(90));
+        assert!(!rearmed(&windowed, &[], now, &[90]));
+        assert!(rearmed(&windowed, &[], now + 1, &[90]));
     }
 }

@@ -13,11 +13,11 @@ function Sign-Halo([string]$File) {
     $template = $env:HALO_SIGN_COMMAND
     if (-not $template) { return }
     $filePath = (Resolve-Path -LiteralPath $File).Path
-    $LASTEXITCODE = 0
+    $global:LASTEXITCODE = 0
     if (-not $template.Contains('{file}')) { throw 'HALO_SIGN_COMMAND needs a {file} placeholder.' }
     $quoted = "'" + $filePath.Replace("'", "''") + "'"
     . ([scriptblock]::Create($template.Replace('{file}', $quoted)))
-    if ($LASTEXITCODE -ne 0) { throw "Halo signing failed ($LASTEXITCODE)." }
+    if ($global:LASTEXITCODE -ne 0) { throw "Halo signing failed ($global:LASTEXITCODE)." }
 }
 
 $root = Split-Path $PSScriptRoot -Parent
