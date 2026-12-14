@@ -309,11 +309,16 @@ function updatePreview() {
   const entries = visibleApps().map(app => ({ app, limits: usageLimits(app) }));
   for (const entry of entries) {
     const { app, limits } = entry;
+    const selected = previewWindows(limits);
+    const readings = selected.map(limit => {
+      const name = limit.window?.label ?? limit.label;
+      return name + " " + limit.pill_value + (limit.kind === "spend" ? " spent" : " left");
+    });
     const showDetails = () => renderPreviewHover(prefs.detail === "hovered" ? [entry] : entries);
     const tile = button("preview-tile", "", showDetails);
     tile.dataset.app = app.id;
-    tile.title = app.name;
-    tile.setAttribute("aria-label", "Preview usage for " + app.name);
+    tile.title = [app.name, ...readings].join("\n");
+    tile.setAttribute("aria-label", ["Preview usage for " + app.name, ...readings].join(", "));
     tile.setAttribute("aria-controls", "preview-hover");
     tile.addEventListener("pointerenter", showDetails);
     tile.addEventListener("focus", showDetails);
@@ -323,7 +328,6 @@ function updatePreview() {
     if (prefs.pill_windows.length) {
       const label = make("span", "preview-label");
       label.append(make("span", "preview-name", app.name));
-      const selected = previewWindows(limits);
       const value = selected.length ? selected.map(limit => limit.pill_value).join(" · ")
         : activeSource(app) === "shortcut" ? "↗" : "–";
       label.append(make("span", "preview-value", value));
@@ -403,7 +407,7 @@ function updateWindowOptions(entries) {
   const options = orderedWindows(entries);
   const group = $("pill-windows-options");
   const summary = options.filter(option => prefs.pill_windows.includes(option.key)).map(option => option.label);
-  const text = summary.join(", ") || "Off";
+  const text = summary.join(", ") || "Icons only";
   if ($("pill-windows-summary").textContent !== text) $("pill-windows-summary").textContent = text;
   const signature = JSON.stringify(options);
   if (signature === group.dataset.options) {
@@ -429,7 +433,8 @@ function updateWindowOptions(entries) {
 }
 
 function updateAlertSummary() {
-  $("alerts-summary").textContent = prefs.alerts.map(threshold => threshold + "%").join(", ") || "Off";
+  const thresholds = prefs.alerts.map(threshold => threshold + "%").join(", ");
+  $("alerts-summary").textContent = thresholds ? thresholds + " used" : "Off";
 }
 
 function updateAlertOptions() {
@@ -515,9 +520,14 @@ function updatePillColour() {
   stage.style.setProperty("--pill-text", text);
   stage.dataset.light = String(light);
   if ($("pill-color").value !== colour) $("pill-color").value = colour;
+  let name = "Custom " + colour.toUpperCase();
   for (const swatch of $("pill-colours").querySelectorAll(".swatch")) {
-    swatch.setAttribute("aria-pressed", String(swatch.dataset.pillColor === colour));
+    const selected = swatch.dataset.pillColor === colour;
+    swatch.setAttribute("aria-pressed", String(selected));
+    if (selected) name = swatch.getAttribute("aria-label");
   }
+  const summary = $("pill-colour-summary");
+  if (summary.textContent !== name) summary.textContent = name;
 }
 
 function changePillColour(colour) {
@@ -547,8 +557,9 @@ function renderPreviewHover(entries) {
     const meters = make("ul", "");
     for (const limit of limits) {
       const row = make("li", "");
-      row.append(make("span", "", limit.label), make("span", "", meterValue(limit)));
-      if (limit.resets_at > Date.now() / 1000) row.append(make("span", "", "Resets " + lastReading(limit.resets_at)));
+      const name = limit.window?.minutes != null ? limit.window.label : limit.label;
+      row.append(make("span", "", name), make("span", "", meterValue(limit)));
+      if (limit.resets_at > Date.now() / 1000) row.append(make("span", "preview-reset", "Resets " + lastReading(limit.resets_at)));
       meters.append(row);
     }
     if (limits.length) group.append(meters);

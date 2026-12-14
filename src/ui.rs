@@ -333,6 +333,7 @@ const CP: f32 = 14.0; // padding
 const HEAD: f32 = 26.0;
 const LROW: f32 = 18.0;
 const BAR: f32 = 14.0;
+const RESET_ROW: f32 = 14.0;
 const MSG: f32 = 16.0;
 const SYNC_MSG: f32 = 3.0 * MSG;
 const SEP: f32 = 14.0;
@@ -344,6 +345,7 @@ pub fn card_height(st: &[&Status]) -> f32 {
             h += SEP;
         }
         h += HEAD + (LROW + BAR) * p.limits.len() as f32;
+        h += RESET_ROW * p.limits.iter().filter(|limit| limit.resets_at.is_some()).count() as f32;
         if p.sync_error.is_some() {
             h += SYNC_MSG;
         } else if p.error.is_some() || p.limits.is_empty() {
@@ -355,6 +357,11 @@ pub fn card_height(st: &[&Status]) -> f32 {
         h += LROW * done_lines(p) as f32;
     }
     h + CP
+}
+
+fn hover_limit_name(reported: &str) -> &str {
+    let key = pill_windows::key(reported);
+    if pill_windows::minutes(&key).is_some() { pill_windows::label(&key, reported) } else { reported }
 }
 
 pub fn draw_card(c: &Canvas, st: &[&Status], now: i64, background: u32) {
@@ -379,17 +386,11 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64, background: u32) {
         }
         y += HEAD;
 
-        // One line + bar per limit.
+        // Keep each window name and value on the same line, with reset timing below.
         for l in &p.limits {
             let remaining = (!l.expired(now)).then(|| left(l)).flatten();
             let color = if p.reading_is_stale(now) || l.expired(now) { DIM } else {
                 remaining.map_or(p.color, |lf| tone(p.color, lf))
-            };
-            let name = if p.id == "claude" && l.is_session() { "5-hour" } else { &l.label };
-            let label = match l.resets_at {
-                Some(t) if t > now => format!("{name}  ·  resets in {}", timefmt::countdown(t - now)),
-                Some(_) => format!("{name}  ·  awaiting refresh"),
-                None => name.to_string(),
             };
             let (value, width) = match l.reading {
                 Reading::PercentUsed(_) => (remaining.map_or_else(|| "—".into(), |value| format!("{value:.0}%")), 48.0),
@@ -401,12 +402,19 @@ pub fn draw_card(c: &Canvas, st: &[&Status], now: i64, background: u32) {
                     (format!("{sign}{}.{:02} {}", absolute / 100, absolute % 100, currency.code()), 130.0)
                 }
             };
-            c.text(&label, CP, y, inner - width, LROW, 11.5, false, colors.text, Align::Left);
+            c.text(hover_limit_name(&l.label), CP, y, inner - width, LROW, 11.5, false, colors.text, Align::Left);
             c.text(&value, CARD_W - CP - width, y, width, LROW, 12.5, true, colors.text, Align::Right);
-            if let Some(lf) = remaining {
-                c.bar(CP, y + LROW + 2.0, inner, 4.0, lf / 100.0, TRACK, color);
+            y += LROW;
+            if let Some(at) = l.resets_at {
+                let reset = if at > now { format!("Resets in {}", timefmt::countdown(at - now)) }
+                    else { "Awaiting refresh".into() };
+                c.text(&reset, CP, y, inner, RESET_ROW, 10.5, false, colors.text, Align::Left);
+                y += RESET_ROW;
             }
-            y += LROW + BAR;
+            if let Some(lf) = remaining {
+                c.bar(CP, y + 2.0, inner, 4.0, lf / 100.0, TRACK, color);
+            }
+            y += BAR;
         }
 
         if let Some(error) = p.sync_error {
@@ -481,9 +489,11 @@ mod tests {
 
     #[test]
     fn pill_text_and_white_art_follow_wcag_contrast() {
+        let navy = 0xFF1F_3A68;
         for (background, expected, light) in [
             (crate::preferences::DEFAULT_PILL_COLOR, WHITE, false),
             (0xFF16_325C, WHITE, false),
+            (navy, WHITE, false),
             (0xFF77_7777, BLACK, true),
             (0xFFF1_F5F9, INK, true),
         ] {
@@ -491,6 +501,7 @@ mod tests {
             assert_eq!(colors.text, expected);
             assert_eq!(colors.light, light);
         }
+        assert!(1.05 / (luminance(navy) + 0.05) >= 4.5);
         // Grey backgrounds cover the full luminance range, including the crossover.
         for grey in 0..=255 {
             let bg = 0xFF00_0000 | grey * 0x01_0101;
@@ -498,6 +509,14 @@ mod tests {
             let (bg, fg) = (luminance(bg), luminance(fg));
             assert!((bg.max(fg) + 0.05) / (bg.min(fg) + 0.05) >= 4.5, "grey {grey}");
         }
+    }
+
+    #[test]
+    fn hover_uses_the_window_names_from_settings() {
+        assert_eq!(hover_limit_name("Session"), "5-hour");
+        assert_eq!(hover_limit_name("24h"), "Daily");
+        assert_eq!(hover_limit_name("7 days"), "Weekly");
+        assert_eq!(hover_limit_name("Extra tokens  ·  250 left"), "Extra tokens  ·  250 left");
     }
 
     #[test]

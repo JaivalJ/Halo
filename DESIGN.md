@@ -25,7 +25,6 @@ colors:
   stamp-grey: "#8b97aa"
   quiet-hover: "#e7edf6"
   step-chip: "#e3ebf7"
-  night: "#0b1830"
 typography:
   display:
     fontFamily: "Segoe UI Variable Display, Segoe UI, system-ui, sans-serif"
@@ -180,7 +179,6 @@ Cool, flat, and mostly ink-on-paper, with navy as the structural colour and one 
 - **On-Navy** (#c5d3ea): brand subtitle, inactive tabs, rail captions, secondary text in the preview.
 - **Rail Line** (#56739c) and **Rail Dot** (#7390b9): upcoming connectors and hollow dots; also preview dividers and borders.
 - **Rail Done** (#7fd1ae): filled dot and connector for completed legs. This mint is the on-navy partner of Stamp Green, never used on paper.
-- **Night** (#0b1830): the simulated widget pill and hover card inside the preview.
 
 ### Neutral
 - **Ground** (#eef1f5): page background, code-example wells.
@@ -268,10 +266,17 @@ Character: the pass shrunk to a row. 14px-radius surface, body (mark + name + 13
 40px fields, white, 1px Input Border, 10px radius; the extension-folder textarea grows with its content. Checkboxes are native at 17px with navy accent. The visibility switch is 39x23px: off #dfe5ee track with #7c8aa1 border, on navy with the knob right.
 
 ### Display settings list
-Fieldset of rows, label left and control right, 56px min height, 1px Border bottom rule; selects capped at 63% width.
+Fieldset of rows with the label on the left, control on the right, a 56px minimum height and a 1px Border bottom rule.
+
+- **Disclosure row:** Usage shown on the pill and Alerts put a short selection summary next to a native Show/Hide select sized to its longest option. Both start collapsed. The pill summary reads “Icons only” with no windows selected. Alerts lists the selected percentages followed by “used”, or “Off”.
+- **Checkbox group:** a named fieldset inset 16px under its row. Options use the standard 17px navy-accented checkbox and wrap as space runs out.
+- **Add alert:** the custom threshold field, “% used” and Add button sit inside the Alerts group. Validation appears beneath them in Red Text and shares the group's inset.
+- **Swatch row:** the summary names the selected preset or shows “Custom” with its hex value. Presets are dots with a 2px Carrier Navy selection ring set 2px off the dot. The colour picker follows the presets. On narrow rows the controls can wrap beneath the label and summary.
 
 ### Widget preview
-Navy panel (14px) with a header row and a stage simulating the widget: Night pill (18px radius, Rail Dot border) of tiles with 25px marks, and a Night hover card (10px radius). Layout options switch the pill between vertical, horizontal and compact.
+The Navy panel (14px) holds the stage, a pill with 25px marks (18px radius, Rail Dot border) and a hover card (10px radius). `--pill-background` supplies the chosen fill for the pill and hover card. `--pill-text` supplies white on dark fills and Ink on light fills. Custom midtones use black when white and Ink both fall below 4.5:1.
+
+Layout options switch the pill between vertical, horizontal and compact. The hover card pairs each window name with its value. Each preview tile's tooltip and accessible name include the names and values shown on the pill.
 
 ### App picker
 "Add another app" is a quiet button with a plus icon that reveals a full-width native select grouped by section; shortcut-only apps are suffixed "(Shortcut only)".
@@ -283,7 +288,7 @@ Fixed to the bottom, white with a top Border, slides up in 150ms. Status text le
 Notices are 10px-radius white boxes with Border; warnings use Red Text on #fff5f5 with an alert icon. Dialogs: 440px max, 20px padding, 14px radius, actions right-aligned.
 
 ### Icons
-Inline SVG line icons, 20px (16px in links and summaries), stroke width 1.75, injected from `settings.js`; provider logos come from one embedded sprite (`brands.png`).
+Inline SVG line icons, 20px (16px in links and summaries), stroke width 1.75, injected from `settings.js`. The embedded `brands.png` sprite tints single-colour white provider artwork to Ink for light logo wells. The preview uses the ink artwork on light pills and the white variant from `brands-white.png` on dark pills. Full-colour marks retain their original artwork.
 
 ### Motion
 Views fade in over 150ms; the save bar slides in over 150ms; stamps land as above. All three are removed under `prefers-reduced-motion: reduce`.

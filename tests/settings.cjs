@@ -884,10 +884,14 @@ async function testBrowser(modulePath) {
     const alertGroup = page.locator("#alerts-group");
     const alertSummary = page.locator("#alerts-summary");
     const threshold = value => alertGroup.getByRole("checkbox", { name: value + "% used", exact: true });
+    const disclosureInset = node => node.evaluate(el => {
+      const field = el.closest(".display-disclosure").querySelector(".field");
+      return Math.round(el.getBoundingClientRect().left - field.getBoundingClientRect().left);
+    });
     assert.equal(await alerts.inputValue(), "hide");
     assert.equal(await alerts.getAttribute("aria-controls"), "alerts-group");
     assert.equal(await alerts.getAttribute("aria-expanded"), "false");
-    assert.equal(await alertSummary.textContent(), "90%");
+    assert.equal(await alertSummary.textContent(), "90% used");
     await alertGroup.waitFor({ state: "hidden" });
     await alerts.focus();
     await alerts.press("End");
@@ -895,6 +899,8 @@ async function testBrowser(modulePath) {
     assert.equal(await alerts.getAttribute("aria-expanded"), "true");
     assert.equal(await saveBar.isVisible(), false);
     assert.equal(await threshold(90).isChecked(), true);
+    assert.equal(await disclosureInset(threshold(80)), 16);
+    assert.equal(await disclosureInset(alertGroup.locator(".add-alert")), 16);
     await threshold(80).check();
     const input = page.getByRole("textbox", { name: "Add alert at" });
     for (const invalid of ["0", "100", "25.5"]) {
@@ -902,11 +908,12 @@ async function testBrowser(modulePath) {
       await click("Add");
       await alertGroup.getByRole("alert").getByText("Enter a whole number from 1 to 99.").waitFor();
       assert.equal(await input.getAttribute("aria-invalid"), "true");
+      assert.equal(await disclosureInset(alertGroup.getByRole("alert")), 16);
     }
     await input.fill("65");
     await input.press("Enter");
     assert.equal(await threshold(65).isChecked(), true);
-    assert.equal(await alertSummary.textContent(), "65%, 80%, 90%");
+    assert.equal(await alertSummary.textContent(), "65%, 80%, 90% used");
     await input.fill("65");
     await click("Add");
     assert.equal(await threshold(65).count(), 1);
@@ -917,7 +924,7 @@ async function testBrowser(modulePath) {
     await threshold(65).uncheck();
     await alerts.selectOption("hide");
     await alertGroup.waitFor({ state: "hidden" });
-    assert.equal(await alertSummary.textContent(), "80%, 90%");
+    assert.equal(await alertSummary.textContent(), "80%, 90% used");
     await save();
     const storedAlerts = (await get("api/state")).preferences;
     assert.deepEqual(storedAlerts.alerts, [80, 90]);
@@ -925,7 +932,7 @@ async function testBrowser(modulePath) {
     await page.reload();
     await heading("Your widget").waitFor();
     assert.equal(await alerts.inputValue(), "hide");
-    assert.equal(await alertSummary.textContent(), "80%, 90%");
+    assert.equal(await alertSummary.textContent(), "80%, 90% used");
     await alerts.selectOption("show");
     assert.equal(await threshold(65).isChecked(), false);
     await click("Remove alert at 65% used");
@@ -973,8 +980,13 @@ async function testBrowser(modulePath) {
     await widgetRow("claude").getByText("Step 3", { exact: true }).waitFor();
     const geminiPreview = page.getByRole("button", { name: "Preview usage for Gemini" });
     await geminiPreview.getByText("92%", { exact: true }).waitFor();
+    assert.equal(await geminiPreview.getAttribute("aria-label"), "Preview usage for Gemini, Weekly 92% left");
     await geminiPreview.focus();
-    await page.locator("#preview-hover").getByText("Weekly", { exact: true }).waitFor();
+    const hoverRows = page.locator("#preview-hover li");
+    const weeklyHover = hoverRows.filter({ has: page.getByText("Weekly", { exact: true }) });
+    const fiveHourHover = hoverRows.filter({ has: page.getByText("5-hour", { exact: true }) });
+    await weeklyHover.getByText("92% left", { exact: true }).waitFor();
+    await fiveHourHover.getByText("72% left", { exact: true }).waitFor();
     await page.locator("#preview-hover").getByText(/^Resets /).waitFor();
     await widgetRow("claude").getByRole("link", { name: "Connect Claude" }).click();
     assert.equal(await picker.inputValue(), "claude");
@@ -1001,8 +1013,27 @@ async function testBrowser(modulePath) {
     await windowGroup.waitFor({ state: "hidden" });
     assert.equal(await windowSummary.textContent(), "5-hour, Weekly");
     const layout = page.getByLabel("Layout", { exact: true });
-    for (const width of [1280, 390]) {
+    const disclosureWidth = toggle => toggle.evaluate(select => {
+      const bounds = select.getBoundingClientRect();
+      const row = select.closest(".field").getBoundingClientRect();
+      const intrinsic = select.cloneNode(true);
+      intrinsic.style.cssText = "position: fixed; visibility: hidden; width: auto; max-width: none";
+      select.after(intrinsic);
+      const expected = intrinsic.getBoundingClientRect().width;
+      intrinsic.remove();
+      return Math.abs(bounds.width - expected) < 1 && bounds.left >= row.left && bounds.right <= row.right + 1;
+    });
+    for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 880 });
+      for (const toggleSelect of [windows, alerts]) {
+        for (const option of ["show", "hide"]) {
+          await toggleSelect.selectOption(option);
+          assert.equal(await disclosureWidth(toggleSelect), true, option + " fits at " + width + "px");
+          if (option === "show" && toggleSelect === windows) {
+            assert.equal(await disclosureInset(windowBox("5-hour")), 16);
+          }
+        }
+      }
       for (const mode of ["horizontal", "compact", "vertical"]) {
         await layout.selectOption(mode);
         assert.ok((await page.locator("#preview-pill").getAttribute("class")).endsWith(mode));
@@ -1012,11 +1043,13 @@ async function testBrowser(modulePath) {
         assert.equal(await page.locator("#preview-stage").evaluate(el => el.scrollWidth <= el.clientWidth), true);
       }
     }
+    assert.equal(await geminiPreview.getAttribute("title"), "Gemini\n5-hour 72% left\nWeekly 92% left");
+    assert.equal(await geminiPreview.getAttribute("aria-label"), "Preview usage for Gemini, 5-hour 72% left, Weekly 92% left");
     await page.setViewportSize({ width: 1280, height: 880 });
     await windows.selectOption("show");
     await windowBox("5-hour").uncheck();
     await windowBox("Weekly").uncheck();
-    assert.equal(await windowSummary.textContent(), "Off");
+    assert.equal(await windowSummary.textContent(), "Icons only");
     assert.equal(await geminiPreview.locator(".preview-label").count(), 0);
     await geminiPreview.focus();
     await page.locator("#preview-hover").getByText("92% left", { exact: true }).waitFor();
@@ -1024,6 +1057,7 @@ async function testBrowser(modulePath) {
     await windowBox("Weekly").check();
     await windows.selectOption("hide");
     const colourGroup = page.getByRole("group", { name: "Pill colour" });
+    const colourSummary = page.locator("#pill-colour-summary");
     const swatch = name => colourGroup.getByRole("button", { name, exact: true });
     const customColour = colourGroup.getByLabel("Custom pill colour");
     const previewPill = page.locator("#preview-pill");
@@ -1033,7 +1067,20 @@ async function testBrowser(modulePath) {
       return [css.backgroundColor, css.color];
     });
     assert.equal(await swatch("Default dark").getAttribute("aria-pressed"), "true");
+    assert.equal(await colourSummary.textContent(), "Default dark");
+    assert.deepEqual(await swatch("Default dark").evaluate(el => {
+      const dot = getComputedStyle(el, "::before");
+      return [dot.outlineWidth, dot.outlineStyle, dot.outlineOffset, dot.outlineColor];
+    }), ["2px", "solid", "2px", "rgb(22, 50, 92)"]);
+    assert.deepEqual(await swatch("White").evaluate(el => {
+      const button = getComputedStyle(el);
+      return [button.borderWidth, button.backgroundColor, getComputedStyle(el, "::before").outlineStyle];
+    }), ["0px", "rgba(0, 0, 0, 0)", "none"]);
     assert.deepEqual(await painted(previewPill), ["rgb(11, 11, 13)", "rgb(255, 255, 255)"]);
+    await swatch("Navy").click();
+    assert.equal(await colourSummary.textContent(), "Navy");
+    assert.equal(await swatch("Default dark").getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await painted(previewPill), ["rgb(31, 58, 104)", "rgb(255, 255, 255)"]);
     const bfl = (await get("api/state")).catalog.find(app => app.id === "bfl-api");
     await nav("Apps");
     await toggle(bfl.name).check();
@@ -1046,13 +1093,15 @@ async function testBrowser(modulePath) {
     await swatch("White").focus();
     await swatch("White").press("Enter");
     assert.equal(await swatch("White").getAttribute("aria-pressed"), "true");
+    assert.equal(await colourSummary.textContent(), "White");
     assert.deepEqual(await painted(previewPill), ["rgb(255, 255, 255)", "rgb(22, 35, 58)"]);
     assert.match(await sprite(whiteLogo), /\/brands\.png/);
     assert.match(await sprite(colouredLogo), /\/brands\.png/);
     await geminiPreview.focus();
     assert.deepEqual(await painted(previewHover), await painted(previewPill));
     await customColour.fill("#777777");
-    assert.equal(await swatch("White").getAttribute("aria-pressed"), "false");
+    assert.equal(await colourSummary.textContent(), "Custom #777777");
+    assert.equal(await colourGroup.locator('[aria-pressed="true"]').count(), 0);
     assert.deepEqual(await painted(previewPill), ["rgb(119, 119, 119)", "rgb(0, 0, 0)"]);
     await customColour.fill("#dce7f2");
     await toggle(bfl.name).click();
@@ -1079,6 +1128,7 @@ async function testBrowser(modulePath) {
     assert.equal(await windows.inputValue(), "hide");
     assert.equal(await windowSummary.textContent(), "5-hour, Weekly");
     assert.equal(await customColour.inputValue(), "#dce7f2");
+    assert.equal(await colourSummary.textContent(), "Custom #DCE7F2");
     assert.deepEqual(await painted(previewPill), ["rgb(220, 231, 242)", "rgb(22, 35, 58)"]);
     await option("Gemini");
     await click("Use default");
