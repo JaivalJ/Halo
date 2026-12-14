@@ -63,7 +63,7 @@ Open `chrome://extensions` and remove the Halo extension from each Chrome profil
 - Right-click the widget for **Settings**, **Refresh now**, or **Hide**. **Refresh now** checks all enabled apps.
 - Press `Ctrl+Alt+U` to show or hide the widget.
 - In **Settings**, open **Widget** to control whether Halo stays on top or starts with Windows.
-- Halo alerts you when you’re running low on usage. By default, it alerts at 90% used, once per limit’s reset window. Change or turn off alerts in **Widget**.
+- Halo alerts you when you’re running low on usage. By default, it alerts at 90% used, once per limit’s reset window. Choose alert thresholds in **Widget**.
 - Sync messages tell you when an app needs you to sign in again or Halo can’t read its usage. Check the affected app in **Set up**.
 - You can enable an update check in **Widget**. It’s off by default. When enabled, Halo checks GitHub at most once a day and shows available updates in **Set up**.
 - Readings turn grey after 24 hours without a new sample. An expired limit can show “awaiting refresh” sooner.
@@ -176,14 +176,16 @@ You can also choose what opens when you click a tile. By default, Claude Code an
 
 ### Widget settings
 
-- **Widget** shows a preview and lets you reorder apps, change the layout and hover card, and choose which limit to show first.
+- **Widget** shows a preview and lets you reorder apps, change the layout and hover card, and choose a pill colour from the presets or the colour picker. Halo adjusts text and white-only logos to suit the background.
+- Under **Usage shown on the pill**, choose **Show** to select the windows you want to see together. The choices include 5-hour, Weekly, and any other limits your visible apps report. **Closest to its limit** adds the meter with the highest percentage used. An app without a selected window shows its first available reading. Clear every checkbox for an icons-only pill. Hover to see all readings.
+- Under **Alerts**, choose **Show** to tick 80%, 90%, or add custom thresholds from 1% to 99%. Clear every checkbox to turn alerts off. Halo alerts once per selected threshold during each limit’s reset window. When one reading crosses several thresholds, the notification names the highest.
 - **Apps** lets you find apps, see how Halo can read them, switch them on, and change their accent colors. Newly enabled apps appear at the end of the widget.
 
 ## Build from source
 
 Build with stable Rust on Windows using `cargo build --release --locked`. Set `CARGO_TARGET_DIR` before building to keep build files out of a synced checkout. `tools/package.ps1` builds the portable ZIP with Halo and the Chrome extension. On x64 GNU it also includes the matching `WebView2Loader.dll`. MSVC links the loader into Halo.
 
-Run `cargo test --locked` and the Node fixtures in `tests` to check settings, layouts, and browser-to-app data. After changing a logo PNG, run `python tools/make-brand-pixels.py` with Pillow installed to regenerate the desktop and settings logos.
+Run `cargo test --locked` and the Node fixtures in `tests` to check settings, layouts, and browser-to-app data. After changing a logo PNG, run `python tools/make-brand-pixels.py` with Pillow installed. It derives the widget and Settings atlases from the provider artwork in `assets/brands` and the Muse icon, with ink variants for white-only artwork.
 
 Halo runs WebView2 sign-in and usage checks in separate worker processes. Browser launches, API requests, and the temporary settings server also run separately from the desktop widget. Chrome updates refresh local readings without repeating API requests.
 
