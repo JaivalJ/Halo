@@ -14,6 +14,7 @@ mod gfx;
 mod http;
 mod launch;
 mod native_host;
+mod pill_windows;
 mod preferences;
 mod providers;
 mod settings_web;
@@ -507,14 +508,17 @@ unsafe fn render_pill() {
     let prefs = PREFS.lock().unwrap().clone();
     let st = STATE.lock().unwrap();
     let shown = visible_rows(&st, &prefs);
+    let now = timefmt::now();
+    let tiles: Vec<_> = shown.iter().map(|row| ui::PillTile::new(row, &prefs.pill_windows, now)).collect();
+    let label_width = tiles.iter().filter_map(|tile| tile.label_width(prefs.layout)).reduce(f32::max);
     let (x, bottom) = ANCHOR.get();
     let wa = monitor_area(MonitorFromPoint(POINT { x: x + px(24.0), y: bottom - 5 }, MONITOR_DEFAULTTONEAREST));
-    let grid = grid_for(&prefs, shown.len(), wa);
+    let grid = grid_for(&prefs, shown.len(), label_width, wa);
     GRID.set(Some(grid));
     let (w, h) = grid.size();
     let (pw, ph) = (px(w), px(h));
     let canvas = gfx::Canvas::new(pw, ph, scale() * grid.fit_scale());
-    ui::draw_pill(&canvas, &shown, grid, prefs.summary);
+    ui::draw_pill(&canvas, &tiles, grid, now, prefs.pill_color);
     drop(st);
     let x = x.min(wa.right - pw).max(wa.left);
     let bottom = bottom.max(wa.top + ph).min(wa.bottom);
@@ -546,8 +550,8 @@ fn apply_provider_preferences(st: &mut Vec<Status>, prefs: &Preferences) {
     }
 }
 
-fn grid_for(prefs: &Preferences, count: usize, area: RECT) -> ui::Grid {
-    ui::Grid::new(prefs.layout, count,
+fn grid_for(prefs: &Preferences, count: usize, label_width: Option<f32>, area: RECT) -> ui::Grid {
+    ui::Grid::new(prefs.layout, count, label_width,
         (area.right - area.left) as f32 / scale(),
         (area.bottom - area.top) as f32 / scale())
 }
@@ -584,7 +588,7 @@ unsafe fn render_card() {
     let entries = if use_selected { &selected[..] } else { &shown[..] };
     let (cw, ch) = (px(ui::CARD_W), px(ui::card_height(entries)));
     let canvas = gfx::Canvas::new(cw, ch, scale());
-    ui::draw_card(&canvas, entries, timefmt::now());
+    ui::draw_card(&canvas, entries, timefmt::now(), prefs.pill_color);
     drop(st);
 
     let gap = px(8.0);
@@ -856,7 +860,7 @@ fn fetch_usage(browser_only: bool) {
             else if chrome { sync_status::current(id) } else { None };
         Some((id, source, effective, result, sync_error))
     }).collect();
-    let (changed, local_samples) = {
+    let (changed, preview) = {
         let current = PREFS.lock().unwrap();
         let mut st = STATE.lock().unwrap();
         let mut changed = false;
@@ -879,16 +883,23 @@ fn fetch_usage(browser_only: bool) {
             changed |= status.sync_error != sync_error;
             status.sync_error = sync_error;
         }
-        let local_samples = settings_web::LOCAL_SAMPLE_APPS.map(|id| {
-            if !current.enabled(id) || !matches!(current.provider(id).source, Source::Automatic | Source::Local) {
-                return 0;
-            }
-            st.iter().find(|status| status.id == id && !status.from_browser && !status.from_webview)
-                .and_then(|status| status.updated_at).unwrap_or_default()
-        });
-        (changed, local_samples)
+        let mut local = serde_json::Map::new();
+        let mut api = serde_json::Map::new();
+        for row in visible_rows(&st, &current) {
+            if row.from_browser || row.from_webview || row.updated_at.is_none() { continue; }
+            let source = current.provider(&row.id).source;
+            let samples = match source {
+                Source::Automatic if providers::prefers_local(&row.id) => &mut local,
+                Source::Local => &mut local,
+                Source::Automatic if providers::accounts::supports(&row.id) => &mut api,
+                Source::Api => &mut api,
+                _ => continue,
+            };
+            samples.insert(row.id.clone(), settings_web::preview_sample(&row.limits, row.updated_at));
+        }
+        (changed, serde_json::json!({"local": local, "api": api}))
     };
-    settings_web::publish_local_samples(local_samples);
+    settings_web::publish_widget_preview(preview);
     if changed {
         unsafe { PostMessageW(pill_hwnd(), WM_APP_DATA, 0, 0) };
     }
@@ -965,6 +976,12 @@ fn save_pos() {
 /// Saved position if it's still on a screen, else bottom-right above the taskbar.
 unsafe fn initial_anchor(hwnd: HWND) -> (i32, i32) {
     let prefs = PREFS.lock().unwrap().clone();
+    let rows = STATE.lock().unwrap();
+    let shown = visible_rows(&rows, &prefs);
+    let now = timefmt::now();
+    let label_width = shown.iter().filter_map(|row| {
+        ui::PillTile::new(row, &prefs.pill_windows, now).label_width(prefs.layout)
+    }).reduce(f32::max);
     if let Some((x, bottom)) = load_pos() {
         let mon = MonitorFromPoint(POINT { x: x + px(24.0), y: bottom - 5 }, MONITOR_DEFAULTTONULL);
         if !mon.is_null() {
@@ -973,7 +990,7 @@ unsafe fn initial_anchor(hwnd: HWND) -> (i32, i32) {
             mi.cbSize = size_of::<MONITORINFO>() as u32;
             GetMonitorInfoW(mon, &mut mi);
             let wa = mi.rcWork;
-            let (w, h) = grid_for(&prefs, prefs.visible.len(), wa).size();
+            let (w, h) = grid_for(&prefs, shown.len(), label_width, wa).size();
             let (pw, ph) = (px(w), px(h));
             let x = x.min(wa.right - pw).max(wa.left);
             let bottom = bottom.min(wa.bottom).max(wa.top + ph);
@@ -981,7 +998,7 @@ unsafe fn initial_anchor(hwnd: HWND) -> (i32, i32) {
         }
     }
     let wa = work_area(hwnd);
-    let pw = px(grid_for(&prefs, prefs.visible.len(), wa).size().0);
+    let pw = px(grid_for(&prefs, shown.len(), label_width, wa).size().0);
     (wa.right - pw - px(12.0), wa.bottom - px(12.0))
 }
 

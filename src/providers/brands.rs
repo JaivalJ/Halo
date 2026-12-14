@@ -61,6 +61,26 @@ struct NativePixels([u8; BRAND_BYTES * BRANDS.len()]);
 
 static NATIVE: NativePixels = NativePixels(*include_bytes!("../../assets/brand-pixels.bin"));
 
+const INK_BYTES: usize = include_bytes!("../../assets/brand-pixels-ink.bin").len();
+#[repr(align(4))]
+struct InkPixels([u8; INK_BYTES]);
+static INK: InkPixels = InkPixels(*include_bytes!("../../assets/brand-pixels-ink.bin"));
+
+pub fn mono_index(index: usize) -> Option<usize> {
+    usize::from(INK.0[index]).checked_sub(1)
+}
+
+pub fn monochrome_icon(id: &str, light: bool) -> Option<&'static [u8]> {
+    let index = index(id)?;
+    let mono = mono_index(index)?;
+    if light {
+        let offset = BRANDS.len().next_multiple_of(4) + mono * BRAND_BYTES;
+        Some(&INK.0[offset..offset + BRAND_BYTES])
+    } else {
+        Some(&NATIVE.0[index * BRAND_BYTES..(index + 1) * BRAND_BYTES])
+    }
+}
+
 pub fn index(id: &str) -> Option<usize> {
     let id = match id {
         "deepseek-api" => "deepseek",
@@ -137,5 +157,23 @@ mod tests {
             let bytes = super::BRANDS[index].1;
             assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "Invalid logo for {}", provider.id());
         }
+    }
+
+    #[test]
+    fn only_white_logos_switch_artwork_and_keep_their_alpha() {
+        use super::{monochrome_icon, BRANDS};
+        let expected = ["luma", "stability", "fal", "tavily", "firecrawl", "bfl", "recraft", "ideogram"];
+        let actual: Vec<_> = BRANDS.iter().filter_map(|&(id, _)| {
+            let white = monochrome_icon(id, false)?;
+            let ink = monochrome_icon(id, true).unwrap();
+            assert_ne!(white, ink, "{id}");
+            for (white, ink) in white.chunks_exact(4).zip(ink.chunks_exact(4)) {
+                assert_eq!(white[3], ink[3], "{id}");
+            }
+            assert!(ink.chunks_exact(4).any(|p| p[3] >= 200 && p[..3].iter().all(|&channel| channel <= 0x3a)), "{id}");
+            Some(id)
+        }).collect();
+        assert_eq!(actual, expected);
+        assert!(monochrome_icon("codex", true).is_none());
     }
 }

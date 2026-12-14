@@ -143,7 +143,7 @@ function groupedApps(entries) {
   });
 }
 
-function logo(app) {
+function logo(app, preview = false) {
   const icon = make("span", "logo");
   icon.setAttribute("aria-hidden", "true");
   icon.style.setProperty("--app-color", accent(app));
@@ -152,6 +152,10 @@ function logo(app) {
   } else {
     const image = make("span", "brand-art");
     image.style.setProperty("--brand-index", -app.logo);
+    if (preview && app.mono_logo != null) {
+      icon.classList.add("mono-logo");
+      image.style.setProperty("--mono-index", -app.mono_logo);
+    }
     icon.append(image);
   }
   return icon;
@@ -314,45 +318,213 @@ function updatePreview() {
     tile.addEventListener("pointerenter", showDetails);
     tile.addEventListener("focus", showDetails);
     const ring = make("span", "preview-ring");
-    ring.append(logo(app));
-    const label = make("span", "preview-label");
-    label.append(make("span", "preview-name", app.name));
-    const summary = previewSummary(limits);
-    tile.dataset.hasReading = String(Boolean(summary));
-    if (summary) {
-      label.append(make("span", "preview-value", meterValue(summary)));
-      if (summary.resets_at) {
-        const reset = new Date(summary.resets_at * 1000);
-        const time = { hour: "numeric", minute: "2-digit" };
-        const soon = reset.toDateString() === new Date().toDateString();
-        const formatted = soon ? reset.toLocaleTimeString([], time)
-          : reset.toLocaleString([], { month: "short", day: "numeric", ...time });
-        label.append(make("span", "preview-value", (soon ? "Resets at " : "Resets ") + formatted));
-      }
+    ring.append(logo(app, true));
+    tile.append(ring);
+    if (prefs.pill_windows.length) {
+      const label = make("span", "preview-label");
+      label.append(make("span", "preview-name", app.name));
+      const selected = previewWindows(limits);
+      const value = selected.length ? selected.map(limit => limit.pill_value).join(" · ")
+        : activeSource(app) === "shortcut" ? "↗" : "–";
+      label.append(make("span", "preview-value", value));
+      tile.append(label);
     }
-    tile.append(ring, label);
     pill.append(tile);
     if (focused === app.id) tile.focus({ preventScroll: true });
   }
   if (!pill.childElementCount) pill.append(make("span", "preview-empty", "No apps on the widget"));
   const count = prefs.visible.length;
   $("visible-summary").textContent = count + (count === 1 ? " app" : " apps");
+  updateWindowOptions(entries);
 }
 
 function usageLimits(app) {
-  return setup.preview[activeSource(app)]?.[app.id]?.limits ?? [];
+  const source = activeSource(app);
+  const reading = setup.preview[source]?.[app.id];
+  if (!reading && source === "local" && selectedSource(app) === "automatic") {
+    return setup.preview.browser[app.id]?.limits ?? [];
+  }
+  return reading?.limits ?? [];
 }
 
-function previewSummary(limits) {
+function previewWindows(limits) {
+  if (!prefs.pill_windows.length) return [];
   const now = Date.now() / 1000;
   const current = limits.filter(limit => !limit.resets_at || limit.resets_at > now);
-  const percents = current.filter(limit => limit.kind === "percent");
-  const weekly = percents.find(limit => limit.label === "Weekly");
-  const session = percents.find(limit => limit.session);
-  const tightest = percents.reduce((lowest, limit) => !lowest || limit.amount < lowest.amount ? limit : lowest, null);
-  if (prefs.summary === "session" && session) return session;
-  if (prefs.summary !== "tightest" && weekly) return weekly;
-  return tightest ?? current[0];
+  const closest = current.reduce((best, limit) =>
+    limit.used_percent != null && (!best || limit.used_percent > best.used_percent) ? limit : best, null);
+  const selected = new Set(prefs.pill_windows.map(key =>
+    key === "closest" ? closest : current.find(limit => limit.window?.key === key)).filter(Boolean));
+  return selected.size ? [...selected] : current.slice(0, 1);
+}
+
+const standardWindows = [
+  { key: "session", label: "5-hour", minutes: 300 },
+  { key: "daily", label: "Daily", minutes: 1440 },
+  { key: "weekly", label: "Weekly", minutes: 10080 },
+  { key: "monthly", label: "Monthly", minutes: 43200 },
+];
+const closestWindow = { key: "closest", label: "Closest to its limit" };
+
+function orderedWindows(entries) {
+  const visibleWindows = entries.flatMap(({ limits }) => limits.map(limit => limit.window)).filter(Boolean);
+  const windows = new Map();
+  for (const option of [standardWindows[0], standardWindows[2], ...visibleWindows]) {
+    if (!windows.has(option.key)) windows.set(option.key, option);
+  }
+  // Saved choices stay available to turn off when a source is hidden or stops reporting them.
+  for (const key of prefs.pill_windows) {
+    if (windows.has(key) || key === closestWindow.key) continue;
+    const duration = /^(\d+)([mhd])$/.exec(key);
+    const minutes = duration ? Number(duration[1]) * { m: 1, h: 60, d: 1440 }[duration[2]] : null;
+    windows.set(key, standardWindows.find(window => window.key === key) ??
+      { key, label: key[0].toUpperCase() + key.slice(1), minutes });
+  }
+  return [...windows.values()].sort((a, b) => {
+    const difference = (a.minutes ?? Infinity) - (b.minutes ?? Infinity);
+    return difference || (a.key < b.key ? -1 : Number(a.key > b.key));
+  }).concat(closestWindow);
+}
+
+function checkboxChoice(text, value, checked, onChange) {
+  const choice = make("div", "display-choice");
+  const label = make("label", "");
+  const checkbox = make("input", "");
+  checkbox.type = "checkbox";
+  checkbox.value = value;
+  checkbox.checked = checked;
+  checkbox.addEventListener("change", () => onChange(checkbox.checked));
+  label.append(checkbox, make("span", "", text));
+  choice.append(label);
+  return choice;
+}
+
+function updateWindowOptions(entries) {
+  const options = orderedWindows(entries);
+  const group = $("pill-windows-options");
+  const summary = options.filter(option => prefs.pill_windows.includes(option.key)).map(option => option.label);
+  const text = summary.join(", ") || "Off";
+  if ($("pill-windows-summary").textContent !== text) $("pill-windows-summary").textContent = text;
+  const signature = JSON.stringify(options);
+  if (signature === group.dataset.options) {
+    for (const input of group.querySelectorAll("input")) input.checked = prefs.pill_windows.includes(input.value);
+    return;
+  }
+  const focused = group.contains(document.activeElement) ? document.activeElement.value : null;
+  group.dataset.options = signature;
+  group.replaceChildren(...options.map(({ key, label }) => checkboxChoice(
+    label, key, prefs.pill_windows.includes(key), checked => {
+      const selected = new Set(prefs.pill_windows);
+      if (checked) selected.add(key);
+      else selected.delete(key);
+      prefs.pill_windows = options.map(option => option.key).filter(value => selected.has(value));
+      updatePreview();
+      changed();
+    },
+  )));
+  if (focused) {
+    const match = [...group.querySelectorAll("input")].find(input => input.value === focused);
+    (match ?? $("pill-windows-toggle")).focus({ preventScroll: true });
+  }
+}
+
+function updateAlertSummary() {
+  $("alerts-summary").textContent = prefs.alerts.map(threshold => threshold + "%").join(", ") || "Off";
+}
+
+function updateAlertOptions() {
+  const options = [80, 90, ...prefs.custom_alerts].sort((a, b) => a - b);
+  $("alerts-options").replaceChildren(...options.map(threshold => {
+    const label = threshold + "% used";
+    const choice = checkboxChoice(label, threshold, prefs.alerts.includes(threshold), checked => {
+      prefs.alerts = checked ? [...prefs.alerts, threshold].sort((a, b) => a - b)
+        : prefs.alerts.filter(value => value !== threshold);
+      updateAlertSummary();
+      changed();
+    });
+    if (prefs.custom_alerts.includes(threshold)) {
+      const remove = button("quiet", "Remove", () => {
+        prefs.alerts = prefs.alerts.filter(value => value !== threshold);
+        prefs.custom_alerts = prefs.custom_alerts.filter(value => value !== threshold);
+        updateAlertOptions();
+        alertError("");
+        $("alert-threshold").focus({ preventScroll: true });
+        changed();
+      });
+      remove.setAttribute("aria-label", "Remove alert at " + label);
+      choice.append(remove);
+    }
+    return choice;
+  }));
+  updateAlertSummary();
+}
+
+function alertError(message) {
+  $("alert-error").textContent = message;
+  $("alert-threshold").setAttribute("aria-invalid", String(Boolean(message)));
+}
+
+function addAlert() {
+  const control = $("alert-threshold");
+  const input = control.value.trim();
+  const value = Number(input);
+  if (!/^\d+$/.test(input) || value < 1 || value > 99) {
+    alertError("Enter a whole number from 1 to 99.");
+    control.focus();
+    return;
+  }
+  if (value === 80 || value === 90 || prefs.custom_alerts.includes(value)) {
+    alertError("");
+    control.value = "";
+    control.focus();
+    return;
+  }
+  if (prefs.custom_alerts.length >= 6) {
+    alertError("Remove a custom alert to add another.");
+    control.focus();
+    return;
+  }
+  prefs.custom_alerts.push(value);
+  prefs.custom_alerts.sort((a, b) => a - b);
+  prefs.alerts.push(value);
+  prefs.alerts.sort((a, b) => a - b);
+  updateAlertOptions();
+  alertError("");
+  control.value = "";
+  control.focus();
+  changed();
+}
+
+function luminance(hex) {
+  const weights = [0.2126, 0.7152, 0.0722];
+  return weights.reduce((sum, weight, i) => {
+    const srgb = parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16) / 255;
+    const linear = srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+    return sum + linear * weight;
+  }, 0);
+}
+
+function updatePillColour() {
+  const colour = prefs.pill_color.toLowerCase();
+  const brightness = luminance(colour);
+  const light = 1.05 / (brightness + 0.05) < 4.5;
+  const ink = "#16233a";
+  const text = !light ? "#ffffff" : (brightness + 0.05) / (luminance(ink) + 0.05) >= 4.5 ? ink : "#000000";
+  const stage = $("preview-stage");
+  stage.style.setProperty("--pill-background", colour);
+  stage.style.setProperty("--pill-text", text);
+  stage.dataset.light = String(light);
+  if ($("pill-color").value !== colour) $("pill-color").value = colour;
+  for (const swatch of $("pill-colours").querySelectorAll(".swatch")) {
+    swatch.setAttribute("aria-pressed", String(swatch.dataset.pillColor === colour));
+  }
+}
+
+function changePillColour(colour) {
+  if (prefs.pill_color.toLowerCase() === colour) return;
+  prefs.pill_color = colour.toUpperCase();
+  updatePillColour();
+  changed();
 }
 
 function meterValue(limit) {
@@ -369,7 +541,9 @@ function renderPreviewHover(entries) {
   const hover = $("preview-hover");
   hover.replaceChildren(...entries.map(({ app, limits }) => {
     const group = make("section", "");
-    group.append(make("strong", "", app.name));
+    const heading = make("div", "preview-ring preview-hover-heading");
+    heading.append(logo(app, true), make("strong", "", app.name));
+    group.append(heading);
     const meters = make("ul", "");
     for (const limit of limits) {
       const row = make("li", "");
@@ -1731,6 +1905,8 @@ async function save() {
     dirty = false;
     showSaveBar();
     status("Saved to Halo");
+    updateAlertOptions();
+    updatePillColour();
     renderUpdateBanner();
     void checkConnection();
     updatePreview();
@@ -1780,7 +1956,11 @@ async function load(reload = false) {
     firstRun = data.first_run;
     status(reload ? "Saved settings restored" : "");
     $("startup").checked = data.startup;
-    for (const key of ["layout", "detail", "summary", "alerts"]) $(key).value = prefs[key];
+    for (const key of ["layout", "detail"]) $(key).value = prefs[key];
+    updateAlertOptions();
+    updatePillColour();
+    $("alert-threshold").value = "";
+    alertError("");
     $("check-for-updates").checked = prefs.check_for_updates;
     renderUpdateBanner();
     $("topmost").checked = prefs.topmost;
@@ -1806,7 +1986,7 @@ for (const control of document.querySelectorAll("[data-view]")) {
 for (const control of document.querySelectorAll("[data-copy]")) {
   control.addEventListener("click", () => copyAddress($(control.dataset.copy)));
 }
-for (const key of ["layout", "detail", "summary"]) {
+for (const key of ["layout", "detail"]) {
   $(key).addEventListener("change", event => {
     prefs[key] = event.target.value;
     updatePreview();
@@ -1817,10 +1997,26 @@ $("topmost").addEventListener("change", event => {
   prefs.topmost = event.target.checked;
   changed();
 });
-$("alerts").addEventListener("change", event => {
-  prefs.alerts = event.target.value;
-  changed();
+for (const id of ["pill-windows", "alerts"]) {
+  const toggle = $(id + "-toggle");
+  toggle.value = "hide";
+  toggle.addEventListener("change", () => {
+    const expanded = toggle.value === "show";
+    $(id + "-group").hidden = !expanded;
+    toggle.setAttribute("aria-expanded", String(expanded));
+  });
+}
+$("add-alert").addEventListener("click", addAlert);
+$("alert-threshold").addEventListener("input", () => alertError(""));
+$("alert-threshold").addEventListener("keydown", event => {
+  if (event.key === "Enter") addAlert();
 });
+for (const swatch of $("pill-colours").querySelectorAll(".swatch")) {
+  const colour = swatch.dataset.pillColor;
+  swatch.style.setProperty("--swatch", colour);
+  swatch.addEventListener("click", () => changePillColour(colour));
+}
+$("pill-color").addEventListener("input", event => changePillColour(event.target.value));
 $("check-for-updates").addEventListener("change", event => {
   prefs.check_for_updates = event.target.checked;
   changed();
@@ -1855,12 +2051,22 @@ window.addEventListener("resize", () => {
   if (view === "setup") bringCurrentLegIntoView();
 });
 const previewStage = $("preview-stage");
-previewStage.addEventListener("pointerleave", () => {
-  if (!previewStage.contains(document.activeElement)) $("preview-hover").hidden = true;
-});
-previewStage.addEventListener("focusout", event => {
-  if (!previewStage.contains(event.relatedTarget) && !previewStage.matches(":hover")) $("preview-hover").hidden = true;
-});
+let previewPointerDown = false;
+function hideUnfocusedPreview() {
+  if (!previewPointerDown && !previewStage.contains(document.activeElement) && !previewStage.matches(":hover")) {
+    $("preview-hover").hidden = true;
+  }
+}
+document.addEventListener("pointerdown", () => { previewPointerDown = true; }, true);
+for (const event of ["pointerup", "pointercancel"]) {
+  document.addEventListener(event, () => {
+    previewPointerDown = false;
+    // Closing the card moves the controls below it. Let the click land first.
+    setTimeout(hideUnfocusedPreview, 0);
+  }, true);
+}
+previewStage.addEventListener("pointerleave", hideUnfocusedPreview);
+previewStage.addEventListener("focusout", () => queueMicrotask(hideUnfocusedPreview));
 for (const placeholder of document.querySelectorAll("[data-icon]")) {
   placeholder.append(icon(placeholder.dataset.icon));
 }

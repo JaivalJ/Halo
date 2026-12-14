@@ -122,19 +122,59 @@
             <legend>Display</legend>
             <div class="field">
               <label for="layout">Layout</label>
-              <select id="layout"><option value="vertical">Vertical</option><option value="horizontal">Horizontal</option><option value="compact">Compact icons</option></select>
+              <select id="layout"><option value="vertical">Vertical</option><option value="horizontal">Horizontal</option><option value="compact">Compact</option></select>
             </div>
             <div class="field">
               <label for="detail">Hover card</label>
               <select id="detail"><option value="all">All visible apps</option><option value="hovered">App under the pointer</option></select>
             </div>
-            <div class="field">
-              <label for="summary">Usage shown on the pill</label>
-              <select id="summary"><option value="weekly">Weekly when available</option><option value="session">5-hour when available</option><option value="tightest">Lowest allowance left</option></select>
+            <div class="display-disclosure">
+              <div class="field">
+                <label for="pill-windows-toggle">Usage shown on the pill</label>
+                <div class="display-control">
+                  <span id="pill-windows-summary" class="selection-summary" aria-live="polite"></span>
+                  <select id="pill-windows-toggle" aria-expanded="false" aria-controls="pill-windows-group" aria-describedby="pill-windows-summary">
+                    <option value="hide">Hide</option><option value="show">Show</option>
+                  </select>
+                </div>
+              </div>
+              <fieldset id="pill-windows-group" class="display-options" hidden>
+                <legend class="sr-only">Usage shown on the pill</legend>
+                <div id="pill-windows-options" class="checkbox-options"></div>
+              </fieldset>
+            </div>
+            <div class="display-disclosure">
+              <div class="field">
+                <label for="alerts-toggle">Alerts</label>
+                <div class="display-control">
+                  <span id="alerts-summary" class="selection-summary" aria-live="polite"></span>
+                  <select id="alerts-toggle" aria-expanded="false" aria-controls="alerts-group" aria-describedby="alerts-summary">
+                    <option value="hide">Hide</option><option value="show">Show</option>
+                  </select>
+                </div>
+              </div>
+              <fieldset id="alerts-group" class="display-options" hidden>
+                <legend class="sr-only">Alerts</legend>
+                <div id="alerts-options" class="checkbox-options"></div>
+                <div class="add-alert">
+                  <label for="alert-threshold">Add alert at</label>
+                  <input id="alert-threshold" type="text" inputmode="numeric" size="3" aria-describedby="alert-unit alert-error">
+                  <span id="alert-unit">% used</span>
+                  <button id="add-alert" class="secondary" type="button">Add</button>
+                </div>
+                <p id="alert-error" class="alert-error" role="alert"></p>
+              </fieldset>
             </div>
             <div class="field">
-              <label for="alerts">Alerts</label>
-              <select id="alerts"><option value="off">Off</option><option value="80">When 80% used</option><option value="90">When 90% used</option></select>
+              <span id="pill-colour-label">Pill colour</span>
+              <div id="pill-colours" class="pill-colours" role="group" aria-labelledby="pill-colour-label">
+                <button class="swatch secondary" type="button" data-pill-color="#0b0b0d" title="Default dark" aria-label="Default dark" aria-pressed="false"></button>
+                <button class="swatch secondary" type="button" data-pill-color="#0b1830" title="Navy" aria-label="Navy" aria-pressed="false"></button>
+                <button class="swatch secondary" type="button" data-pill-color="#234575" title="Blue" aria-label="Blue" aria-pressed="false"></button>
+                <button class="swatch secondary" type="button" data-pill-color="#eef1f5" title="Light grey" aria-label="Light grey" aria-pressed="false"></button>
+                <button class="swatch secondary" type="button" data-pill-color="#ffffff" title="White" aria-label="White" aria-pressed="false"></button>
+                <label class="custom-colour">Custom <input id="pill-color" type="color" aria-label="Custom pill colour"></label>
+              </div>
             </div>
             <label class="field">Always on top <input id="topmost" type="checkbox"></label>
             <label class="field"><span>Start with Windows <small>Applies immediately</small></span><input id="startup" type="checkbox"></label>

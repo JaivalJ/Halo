@@ -27,7 +27,7 @@ const env = {
 let processHandle;
 let base;
 const updateRequests = [];
-const release = "v0.10.0";
+const release = "v0.10.1";
 const unreadable = "Couldn't read Gemini's usage. The site may have changed; check for a Halo update.";
 const signedOut = "Sign in to Gemini in Chrome to update.";
 
@@ -116,7 +116,9 @@ async function testServer() {
   }
   assert.equal((await post("api/webview-signin", { id: "claude" })).status, 400);
   assert.deepEqual(fresh.preferences.visible, defaults);
-  assert.equal(fresh.preferences.alerts, "90");
+  assert.deepEqual(fresh.preferences.alerts, [90]);
+  assert.deepEqual(fresh.preferences.pill_windows, ["weekly"]);
+  assert.equal(fresh.preferences.pill_color, "#0B0B0D");
   assert.equal(fresh.preferences.check_for_updates, false);
   await checkForUpdates();
   assert.deepEqual(updateRequests, []);
@@ -134,7 +136,7 @@ async function testServer() {
   assert.equal(fs.existsSync(prefsFile), false);
   const largestLogoIndex = Math.max(...fresh.catalog.map(app => app.logo));
   assert.ok(fresh.catalog.every(app => Number.isInteger(app.logo) && app.logo >= 0));
-  for (const file of ["", "settings.css", "settings.js", "halo.png", "brands.png"]) {
+  for (const file of ["", "settings.css", "settings.js", "halo.png", "brands.png", "brands-white.png"]) {
     const response = await request(file);
     assert.equal(response.status, 200, file);
     if (file.endsWith(".png")) assert.equal(response.headers.get("content-type"), "image/png", file);
@@ -148,6 +150,10 @@ async function testServer() {
     if (file === "" || file === "settings.js") assert.doesNotMatch(body.toString(), /Usage setup/i);
     if (file === "brands.png") {
       assert.equal(body.readUInt32BE(16), (largestLogoIndex + 1) * 32);
+      assert.equal(body.readUInt32BE(20), 32);
+    }
+    if (file === "brands-white.png") {
+      assert.equal(body.readUInt32BE(16), 8 * 32);
       assert.equal(body.readUInt32BE(20), 32);
     }
   }
@@ -216,8 +222,8 @@ async function testServer() {
   const edited = structuredClone(fresh);
   Object.assign(edited.preferences, {
     visible: ["gemini", "workspace-qa", "muse"],
-    layout: "compact", detail: "hovered", summary: "tightest", topmost: false,
-    alerts: "80", check_for_updates: true,
+    layout: "compact", detail: "hovered", pill_windows: ["closest"], topmost: false,
+    alerts: [80], check_for_updates: true,
     providers: { gemini: { click: "browser", color: "#136F63", source: "file" } },
     custom: { "workspace-qa": { name: "Workspace QA", url: "https://example.org/" } },
   });
@@ -253,12 +259,16 @@ async function testServer() {
   await stop();
 
   fs.writeFileSync(path.join(halo, "providers.json"), JSON.stringify(edited.preferences.custom));
-  fs.writeFileSync(prefsFile, JSON.stringify({ visible: ["workspace-qa", "claude"], layout: "horizontal" }));
+  fs.writeFileSync(prefsFile, JSON.stringify({
+    visible: ["workspace-qa", "claude"], layout: "horizontal", summary: "session", alerts: "80",
+  }));
   await start();
   const migrated = await get("api/state");
   assert.deepEqual(migrated.preferences.visible, ["workspace-qa", "claude"]);
   assert.deepEqual(migrated.preferences.custom, edited.preferences.custom);
-  assert.equal(migrated.preferences.alerts, "90");
+  assert.deepEqual(migrated.preferences.alerts, [80]);
+  assert.deepEqual(migrated.preferences.pill_windows, ["session"]);
+  assert.equal(migrated.preferences.pill_color, "#0B0B0D");
   assert.equal(migrated.preferences.check_for_updates, false);
   assert.equal(migrated.setup.update, null);
   assert.equal(migrated.preferences.layout, "horizontal");
@@ -870,22 +880,75 @@ async function testBrowser(modulePath) {
     await click("Uninstall Halo…");
     await page.getByText("Check the Halo confirmation dialog.", { exact: true }).waitFor();
     await page.unroute("**/api/uninstall");
-    const alerts = page.getByLabel("Alerts", { exact: true });
-    assert.equal(await alerts.inputValue(), "90");
+    const alerts = page.getByRole("combobox", { name: "Alerts", exact: true });
+    const alertGroup = page.locator("#alerts-group");
+    const alertSummary = page.locator("#alerts-summary");
+    const threshold = value => alertGroup.getByRole("checkbox", { name: value + "% used", exact: true });
+    assert.equal(await alerts.inputValue(), "hide");
+    assert.equal(await alerts.getAttribute("aria-controls"), "alerts-group");
+    assert.equal(await alerts.getAttribute("aria-expanded"), "false");
+    assert.equal(await alertSummary.textContent(), "90%");
+    await alertGroup.waitFor({ state: "hidden" });
+    await alerts.focus();
+    await alerts.press("End");
+    await alertGroup.waitFor();
+    assert.equal(await alerts.getAttribute("aria-expanded"), "true");
+    assert.equal(await saveBar.isVisible(), false);
+    assert.equal(await threshold(90).isChecked(), true);
+    await threshold(80).check();
+    const input = page.getByRole("textbox", { name: "Add alert at" });
+    for (const invalid of ["0", "100", "25.5"]) {
+      await input.fill(invalid);
+      await click("Add");
+      await alertGroup.getByRole("alert").getByText("Enter a whole number from 1 to 99.").waitFor();
+      assert.equal(await input.getAttribute("aria-invalid"), "true");
+    }
+    await input.fill("65");
+    await input.press("Enter");
+    assert.equal(await threshold(65).isChecked(), true);
+    assert.equal(await alertSummary.textContent(), "65%, 80%, 90%");
+    await input.fill("65");
+    await click("Add");
+    assert.equal(await threshold(65).count(), 1);
+    await input.fill("72");
+    await click("Add");
+    await click("Remove alert at 72% used");
+    assert.equal(await threshold(72).count(), 0);
+    await threshold(65).uncheck();
+    await alerts.selectOption("hide");
+    await alertGroup.waitFor({ state: "hidden" });
+    assert.equal(await alertSummary.textContent(), "80%, 90%");
+    await save();
+    const storedAlerts = (await get("api/state")).preferences;
+    assert.deepEqual(storedAlerts.alerts, [80, 90]);
+    assert.deepEqual(storedAlerts.custom_alerts, [65]);
+    await page.reload();
+    await heading("Your widget").waitFor();
+    assert.equal(await alerts.inputValue(), "hide");
+    assert.equal(await alertSummary.textContent(), "80%, 90%");
+    await alerts.selectOption("show");
+    assert.equal(await threshold(65).isChecked(), false);
+    await click("Remove alert at 65% used");
+    await threshold(80).uncheck();
+    await threshold(90).uncheck();
+    assert.equal(await alertSummary.textContent(), "Off");
     assert.equal(await updates.isChecked(), true);
-    await alerts.selectOption("off");
     await updates.uncheck();
     await save();
     const preferences = (await get("api/state")).preferences;
-    assert.equal(preferences.alerts, "off");
+    assert.deepEqual(preferences.alerts, []);
+    assert.deepEqual(preferences.custom_alerts, []);
     assert.equal(preferences.check_for_updates, false);
     await bannerLink.waitFor({ state: "hidden" });
     const resetsAt = Math.floor(Date.now() / 1000) + 2 * 86_400;
-    assert.equal(native({ provider: "gemini", weekly: { used_percent: 8, resets_at: resetsAt } }), true);
+    assert.equal(native({
+      provider: "gemini", five_hour: { used_percent: 28 }, weekly: { used_percent: 8, resets_at: resetsAt },
+    }), true);
     await nav("Set up");
-    await picker.selectOption("gemini");
+    await selectGemini();
     await instructions.getByText(signedOut, { exact: true }).waitFor({ state: "hidden" });
     await stamp.getByText("Connected", { exact: true }).waitFor();
+    if (!(await picker.isVisible())) await click("Add another app");
     await picker.selectOption("perplexity");
     await page.getByText(/keep working in Comet or the desktop app/).waitFor();
     await page.locator("#pass-fields").getByText("Remaining searches", { exact: true }).waitFor();
@@ -909,12 +972,7 @@ async function testBrowser(modulePath) {
     await miniStamp(widgetRow("claude"), "Next").waitFor();
     await widgetRow("claude").getByText("Step 3", { exact: true }).waitFor();
     const geminiPreview = page.getByRole("button", { name: "Preview usage for Gemini" });
-    await geminiPreview.getByText("92% left", { exact: true }).waitFor();
-    const resetDate = await page.evaluate(seconds => new Date(seconds * 1000).toLocaleDateString([], {
-      month: "short", day: "numeric",
-    }), resetsAt);
-    const previewReset = await geminiPreview.getByText(/^Resets /).textContent();
-    assert.ok(previewReset.includes(resetDate));
+    await geminiPreview.getByText("92%", { exact: true }).waitFor();
     await geminiPreview.focus();
     await page.locator("#preview-hover").getByText("Weekly", { exact: true }).waitFor();
     await page.locator("#preview-hover").getByText(/^Resets /).waitFor();
@@ -923,14 +981,84 @@ async function testBrowser(modulePath) {
     await instructions.getByRole("heading", { name: "Use Chrome", exact: true }).waitFor();
     await pass.locator(".pass-head").getByRole("button", { name: "Use Claude Code instead" }).waitFor();
     await nav("Widget");
+    const windows = page.getByRole("combobox", { name: "Usage shown on the pill" });
+    const windowGroup = page.locator("#pill-windows-group");
+    const windowSummary = page.locator("#pill-windows-summary");
+    const windowBox = name => windowGroup.getByRole("checkbox", { name, exact: true });
+    assert.equal(await windows.inputValue(), "hide");
+    assert.equal(await windows.getAttribute("aria-controls"), "pill-windows-group");
+    assert.equal(await windowSummary.textContent(), "Weekly");
+    await windows.selectOption("show");
+    await windowGroup.waitFor();
+    assert.equal(await windows.getAttribute("aria-expanded"), "true");
+    assert.equal(await saveBar.isVisible(), false);
+    assert.deepEqual(await windowGroup.locator("label").allTextContents(), ["5-hour", "Weekly", "Closest to its limit"]);
+    await windowBox("5-hour").check();
+    await windowBox("Closest to its limit").check();
+    assert.equal(await windowSummary.textContent(), "5-hour, Weekly, Closest to its limit");
+    await windowBox("Closest to its limit").uncheck();
+    await windows.selectOption("hide");
+    await windowGroup.waitFor({ state: "hidden" });
+    assert.equal(await windowSummary.textContent(), "5-hour, Weekly");
     const layout = page.getByLabel("Layout", { exact: true });
-    for (const mode of ["horizontal", "compact", "vertical"]) {
-      await layout.selectOption(mode);
-      assert.ok((await page.locator("#preview-pill").getAttribute("class")).endsWith(mode));
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 880 });
+      for (const mode of ["horizontal", "compact", "vertical"]) {
+        await layout.selectOption(mode);
+        assert.ok((await page.locator("#preview-pill").getAttribute("class")).endsWith(mode));
+        const values = geminiPreview.getByText("72% · 92%", { exact: true });
+        await values.waitFor();
+        assert.equal(await values.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        assert.equal(await page.locator("#preview-stage").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      }
     }
+    await page.setViewportSize({ width: 1280, height: 880 });
+    await windows.selectOption("show");
+    await windowBox("5-hour").uncheck();
+    await windowBox("Weekly").uncheck();
+    assert.equal(await windowSummary.textContent(), "Off");
+    assert.equal(await geminiPreview.locator(".preview-label").count(), 0);
+    await geminiPreview.focus();
+    await page.locator("#preview-hover").getByText("92% left", { exact: true }).waitFor();
+    await windowBox("5-hour").check();
+    await windowBox("Weekly").check();
+    await windows.selectOption("hide");
+    const colourGroup = page.getByRole("group", { name: "Pill colour" });
+    const swatch = name => colourGroup.getByRole("button", { name, exact: true });
+    const customColour = colourGroup.getByLabel("Custom pill colour");
+    const previewPill = page.locator("#preview-pill");
+    const previewHover = page.locator("#preview-hover");
+    const painted = node => node.evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.backgroundColor, css.color];
+    });
+    assert.equal(await swatch("Default dark").getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await painted(previewPill), ["rgb(11, 11, 13)", "rgb(255, 255, 255)"]);
+    const bfl = (await get("api/state")).catalog.find(app => app.id === "bfl-api");
+    await nav("Apps");
+    await toggle(bfl.name).check();
+    await nav("Widget");
+    const whiteLogo = previewPill.locator('[data-app="bfl-api"] .brand-art');
+    const colouredLogo = previewPill.locator('[data-app="gemini"] .brand-art');
+    const sprite = node => node.evaluate(el => getComputedStyle(el).backgroundImage);
+    assert.match(await sprite(whiteLogo), /brands-white\.png/);
+    assert.match(await sprite(colouredLogo), /\/brands\.png/);
+    await swatch("White").focus();
+    await swatch("White").press("Enter");
+    assert.equal(await swatch("White").getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await painted(previewPill), ["rgb(255, 255, 255)", "rgb(22, 35, 58)"]);
+    assert.match(await sprite(whiteLogo), /\/brands\.png/);
+    assert.match(await sprite(colouredLogo), /\/brands\.png/);
+    await geminiPreview.focus();
+    assert.deepEqual(await painted(previewHover), await painted(previewPill));
+    await customColour.fill("#777777");
+    assert.equal(await swatch("White").getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await painted(previewPill), ["rgb(119, 119, 119)", "rgb(0, 0, 0)"]);
+    await customColour.fill("#dce7f2");
+    await toggle(bfl.name).click();
+    await whiteLogo.waitFor({ state: "detached" });
     await layout.selectOption("horizontal");
     await page.getByLabel("Hover card").selectOption("hovered");
-    await page.getByLabel("Usage shown on the pill").selectOption("session");
     await page.getByLabel("Always on top").uncheck();
     const nextUp = page.getByRole("button", { name: "Move Gemini up", exact: true });
     await nextUp.focus();
@@ -944,7 +1072,15 @@ async function testBrowser(modulePath) {
     await page.getByLabel("Accent color for Gemini").fill("#205e67");
     await save();
     assert.equal((await get("api/state")).preferences.providers.gemini.color, "#205E67");
-    assert.equal((await get("api/state")).preferences.summary, "session");
+    assert.deepEqual((await get("api/state")).preferences.pill_windows, ["session", "weekly"]);
+    assert.equal((await get("api/state")).preferences.pill_color, "#DCE7F2");
+    await page.reload();
+    await heading("Your widget").waitFor();
+    assert.equal(await windows.inputValue(), "hide");
+    assert.equal(await windowSummary.textContent(), "5-hour, Weekly");
+    assert.equal(await customColour.inputValue(), "#dce7f2");
+    assert.deepEqual(await painted(previewPill), ["rgb(220, 231, 242)", "rgb(22, 35, 58)"]);
+    await option("Gemini");
     await click("Use default");
     await save();
     assert.equal((await get("api/state")).preferences.providers.gemini.color, null);
@@ -1032,10 +1168,17 @@ async function testBrowser(modulePath) {
     await stamp.getByText("Waiting", { exact: true }).waitFor();
     assert.deepEqual((await get("api/setup")).preview.local, {});
     const localSampledAt = Math.floor(Date.now() / 1000);
-    const localSamplesMessage = Buffer.alloc(17);
-    localSamplesMessage[0] = 2;
-    localSamplesMessage.writeBigInt64LE(BigInt(localSampledAt), 9);
-    processHandle.stdin.write(localSamplesMessage);
+    const localLimits = [
+      { label: "Session", window: { key: "session", label: "5-hour", minutes: 300 }, kind: "percent", amount: 59,
+        pill_value: "59%", used_percent: 41 },
+      { label: "24h", window: { key: "daily", label: "Daily", minutes: 1440 }, kind: "percent", amount: 85,
+        pill_value: "85%", used_percent: 15 },
+    ];
+    const payload = Buffer.from(JSON.stringify({ local: { codex: { sampled_at: localSampledAt, limits: localLimits } } }));
+    const header = Buffer.alloc(5);
+    header[0] = 2;
+    header.writeUInt32LE(payload.length, 1);
+    processHandle.stdin.write(Buffer.concat([header, payload]));
     await page.waitForFunction(async sampledAt => {
       const setup = await (await fetch("api/setup")).json();
       return setup.preview.local.codex?.sampled_at === sampledAt;
@@ -1043,6 +1186,14 @@ async function testBrowser(modulePath) {
     await click("Check connection");
     await nav("Widget");
     await widgetRow("codex").getByText("Connected", { exact: true }).waitFor();
+    await windows.selectOption("show");
+    await windowBox("Daily").waitFor();
+    assert.deepEqual((await windowGroup.locator("label").allTextContents()).slice(0, 3), ["5-hour", "Daily", "Weekly"]);
+    const codexPreview = page.getByRole("button", { name: "Preview usage for ChatGPT / Codex" });
+    await codexPreview.getByText("59%", { exact: true }).waitFor();
+    await windowBox("Daily").check();
+    await codexPreview.getByText("59% · 85%", { exact: true }).waitFor();
+    await click("Discard changes");
     await nav("Apps");
     await miniStamp(libraryRow("ChatGPT / Codex"), "Connected").waitFor();
     await libraryRow("ChatGPT / Codex").getByText("Terminal sign-in", { exact: true }).waitFor();
@@ -1095,7 +1246,7 @@ async function testBrowser(modulePath) {
     await stamp.getByText("Connected", { exact: true }).waitFor();
     await nav("Widget");
     const filePreview = page.getByRole("button", { name: "Preview usage for Midjourney" });
-    await filePreview.getByText("12.5 credits left", { exact: true }).waitFor();
+    await filePreview.getByText("12", { exact: true }).waitFor();
     await filePreview.focus();
     await page.locator("#preview-hover").getByText(/spent$/).waitFor();
     await nav("Apps");
@@ -1131,6 +1282,7 @@ async function testBrowser(modulePath) {
     const apiState = await get("api/state");
     assert.ok(apiState.preferences.visible.includes("deepseek-api"));
     assert.ok(!JSON.stringify(apiState).includes(testKey));
+    if (!(await picker.isVisible())) await click("Add another app");
     await picker.selectOption("poe");
     await instructions.getByText("Use an API key", { exact: true }).click();
     assert.equal(await page.getByRole("link", { name: "Get an API key" }).getAttribute("href"), "https://poe.com/api/keys");
@@ -1218,6 +1370,7 @@ async function testBrowser(modulePath) {
     assert.equal(await rail.evaluate(el => el.scrollWidth > el.clientWidth), true);
     assert.equal(await rail.evaluate(el => getComputedStyle(el).scrollSnapType), "x mandatory");
     assert.equal(await rail.locator(".leg").first().evaluate(el => getComputedStyle(el).scrollSnapAlign), "start");
+    if (!(await picker.isVisible())) await click("Add another app");
     await picker.selectOption("deepseek-api");
     await heading("Connect DeepSeek API").waitFor();
     assert.equal(await currentLeg.evaluate(el => {

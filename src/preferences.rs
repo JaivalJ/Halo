@@ -1,15 +1,13 @@
-use crate::providers;
+use crate::{pill_windows, providers};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+pub const DEFAULT_PILL_COLOR: u32 = 0xFF0B_0B0D;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Layout { #[default] Vertical, Horizontal, Compact }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Detail { #[default] All, Hovered }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Summary { #[default] Weekly, Session, Tightest }
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Alerts { Off, At80, #[default] At90 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Click { #[default] Automatic, Browser, Chat, Desktop, PerplexityApp, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -30,8 +28,6 @@ macro_rules! settings_values {
 }
 settings_values!(Layout, Vertical = "vertical", Horizontal = "horizontal", Compact = "compact");
 settings_values!(Detail, All = "all", Hovered = "hovered");
-settings_values!(Summary, Weekly = "weekly", Session = "session", Tightest = "tightest");
-settings_values!(Alerts, Off = "off", At80 = "80", At90 = "90");
 settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop",
     PerplexityApp = "perplexity-app", Cli = "cli", None = "none");
 settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Webview = "webview",
@@ -55,8 +51,10 @@ pub struct Preferences {
     pub visible: Vec<String>,
     pub layout: Layout,
     pub detail: Detail,
-    pub summary: Summary,
-    pub alerts: Alerts,
+    pub pill_windows: Vec<String>,
+    pub pill_color: u32,
+    pub alerts: Vec<u8>,
+    pub custom_alerts: Vec<u8>,
     pub check_for_updates: bool,
     pub topmost: bool,
     pub providers: BTreeMap<String, ProviderSettings>,
@@ -69,8 +67,10 @@ impl Default for Preferences {
             visible: ["codex", "claude", "gemini"].map(str::to_string).to_vec(),
             layout: Layout::Vertical,
             detail: Detail::All,
-            summary: Summary::Weekly,
-            alerts: Alerts::At90,
+            pill_windows: vec!["weekly".into()],
+            pill_color: DEFAULT_PILL_COLOR,
+            alerts: vec![90],
+            custom_alerts: vec![],
             check_for_updates: false,
             topmost: true,
             providers: BTreeMap::new(),
@@ -96,8 +96,9 @@ impl Preferences {
         let mut result = Self::default();
         result.layout = Layout::read(value["layout"].as_str());
         result.detail = Detail::read(value["detail"].as_str());
-        result.summary = Summary::read(value["summary"].as_str());
-        result.alerts = Alerts::read(value["alerts"].as_str());
+        result.pill_windows = read_pill_windows(&value);
+        result.pill_color = value["pill_color"].as_str().and_then(parse_color).unwrap_or(DEFAULT_PILL_COLOR);
+        (result.alerts, result.custom_alerts) = read_alerts(&value);
         result.check_for_updates = value["check_for_updates"].as_bool().unwrap_or(false);
         result.topmost = value["topmost"].as_bool().unwrap_or(true);
         if let Some(definitions) = value.get("custom").unwrap_or(&legacy_custom).as_object() {
@@ -173,8 +174,10 @@ impl Preferences {
             "visible": self.visible,
             "layout": self.layout.key(),
             "detail": self.detail.key(),
-            "summary": self.summary.key(),
-            "alerts": self.alerts.key(),
+            "pill_windows": self.pill_windows,
+            "pill_color": color_hex(self.pill_color),
+            "alerts": self.alerts,
+            "custom_alerts": self.custom_alerts,
             "check_for_updates": self.check_for_updates,
             "topmost": self.topmost,
             "providers": providers,
@@ -191,6 +194,56 @@ impl Preferences {
         std::fs::write(&temporary, serde_json::to_vec_pretty(&self.to_json())?)?;
         std::fs::rename(&temporary, &path)
     }
+}
+
+fn read_pill_windows(value: &Value) -> Vec<String> {
+    let Some(windows) = value["pill_windows"].as_array() else {
+        return vec![match value["summary"].as_str() {
+            Some("session") => "session",
+            Some("tightest") => pill_windows::CLOSEST,
+            _ => "weekly",
+        }.into()];
+    };
+    let mut windows: Vec<_> = windows.iter().filter_map(Value::as_str)
+        .filter(|key| key.chars().count() <= 48 && !key.chars().any(char::is_control))
+        .map(pill_windows::key).filter(|key| !key.is_empty()).collect();
+    windows.sort_unstable_by(|a, b| {
+        let order = |key: &str| (key == pill_windows::CLOSEST, pill_windows::minutes(key).unwrap_or(u64::MAX));
+        order(a).cmp(&order(b)).then_with(|| a.cmp(b))
+    });
+    windows.dedup();
+    windows
+}
+
+const BUILTIN_ALERTS: [u8; 2] = [80, 90];
+const MAX_CUSTOM_ALERTS: usize = 6;
+
+fn read_alerts(value: &Value) -> (Vec<u8>, Vec<u8>) {
+    fn thresholds(value: &Value) -> impl Iterator<Item = u8> + '_ {
+        value.as_array().into_iter().flatten().filter_map(Value::as_u64)
+            .filter(|n| (1..=99).contains(n)).map(|n| n as u8)
+    }
+    let mut active: Vec<_> = if value["alerts"].is_array() {
+        thresholds(&value["alerts"]).collect()
+    } else {
+        match value["alerts"].as_str() {
+            Some("off") => vec![],
+            Some("80") => vec![80],
+            _ => vec![90],
+        }
+    };
+    let mut custom = Vec::new();
+    for threshold in active.iter().copied().chain(thresholds(&value["custom_alerts"])) {
+        if !BUILTIN_ALERTS.contains(&threshold) && !custom.contains(&threshold) {
+            custom.push(threshold);
+        }
+        if custom.len() == MAX_CUSTOM_ALERTS { break; }
+    }
+    active.retain(|n| BUILTIN_ALERTS.contains(n) || custom.contains(n));
+    active.sort_unstable();
+    active.dedup();
+    custom.sort_unstable();
+    (active, custom)
 }
 
 pub fn color_hex(color: u32) -> String {
@@ -244,14 +297,56 @@ mod tests {
     }
 
     #[test]
-    fn alert_and_update_preferences_default_and_round_trip() {
+    fn legacy_alerts_and_update_preferences_round_trip() {
         let legacy = Preferences::parse(json!({"visible": ["gemini"]}), Value::Null);
-        assert_eq!(legacy.alerts, Alerts::At90);
+        assert_eq!(legacy.alerts, [90]);
         assert!(!legacy.check_for_updates);
-        for alerts in [Alerts::Off, Alerts::At80, Alerts::At90] {
-            let saved = Preferences { alerts, check_for_updates: true, ..legacy.clone() };
+        for (old, expected) in [("off", vec![]), ("80", vec![80]), ("90", vec![90])] {
+            let saved = Preferences::parse(json!({"visible": ["gemini"], "alerts": old, "check_for_updates": true}), Value::Null);
+            assert_eq!(saved.alerts, expected);
+            assert!(saved.check_for_updates);
             assert!(Preferences::parse(saved.to_json(), Value::Null) == saved);
         }
+    }
+
+    #[test]
+    fn validates_thresholds_and_keeps_unchecked_custom_options() {
+        let prefs = Preferences::parse(json!({
+            "alerts": [90, 48, 90, 0, 100, 50.5, "80"],
+            "custom_alerts": [65, 65, 80, 99, 1, 2, 3, 4]
+        }), Value::Null);
+        assert_eq!(prefs.alerts, [48, 90]);
+        assert_eq!(prefs.custom_alerts, [1, 2, 3, 48, 65, 99]);
+        assert!(Preferences::parse(prefs.to_json(), Value::Null) == prefs);
+    }
+
+    #[test]
+    fn migrates_summary_and_preserves_ordered_or_empty_window_lists() {
+        for (old, expected) in [("weekly", "weekly"), ("session", "session"), ("tightest", "closest")] {
+            let prefs = Preferences::parse(json!({"summary": old}), Value::Null);
+            assert_eq!(prefs.pill_windows, [expected]);
+            assert!(prefs.to_json().get("summary").is_none());
+            assert!(Preferences::parse(prefs.to_json(), Value::Null) == prefs);
+        }
+        let prefs = Preferences::parse(json!({
+            "summary": "weekly", "pill_windows": ["Weekly", "2 days", "5-hour", "Session", "24h", "closest"]
+        }), Value::Null);
+        assert_eq!(prefs.pill_windows, ["session", "daily", "2d", "weekly", "closest"]);
+        let empty = Preferences::parse(json!({"summary": "weekly", "pill_windows": []}), Value::Null);
+        assert!(empty.pill_windows.is_empty());
+        assert!(Preferences::parse(empty.to_json(), Value::Null) == empty);
+    }
+
+    #[test]
+    fn pill_color_defaults_for_legacy_and_invalid_files_and_round_trips() {
+        for value in [json!({"summary": "weekly"}), json!({"pill_color": 123}),
+            json!({"pill_color": "#123"}), json!({"pill_color": "#AA112233"}), json!({"pill_color": "#X11233"})] {
+            assert_eq!(Preferences::parse(value, Value::Null).pill_color, DEFAULT_PILL_COLOR);
+        }
+        let prefs = Preferences::parse(json!({"pill_color": "#a5B2c0"}), Value::Null);
+        assert_eq!(prefs.pill_color, 0xFFA5_B2C0);
+        assert_eq!(prefs.to_json()["pill_color"], "#A5B2C0");
+        assert!(Preferences::parse(prefs.to_json(), Value::Null) == prefs);
     }
 
     #[test]

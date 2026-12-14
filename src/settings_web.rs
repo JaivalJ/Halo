@@ -21,10 +21,10 @@ const MAX_BODY: usize = 64 * 1024;
 const IDLE: Duration = Duration::from_secs(120);
 const TIMEOUT: Duration = Duration::from_secs(2);
 const REOPEN_SETTINGS: u8 = 1;
-const UPDATE_LOCAL_SAMPLES: u8 = 2;
-pub const LOCAL_SAMPLE_APPS: [&str; 2] = ["claude", "codex"];
+const UPDATE_WIDGET_PREVIEW: u8 = 2;
+const MAX_WIDGET_PREVIEW: usize = 256 * 1024;
 static OPEN: Mutex<Option<Child>> = Mutex::new(None);
-static LOCAL_SAMPLE_TIMES: Mutex<[i64; 2]> = Mutex::new([0, 0]);
+static WIDGET_PREVIEW: Mutex<Value> = Mutex::new(Value::Null);
 static SIGNINS: LazyLock<Mutex<HashMap<String, SigninAttempt>>> = LazyLock::new(Default::default);
 
 struct SigninAttempt {
@@ -41,26 +41,30 @@ pub fn open() -> io::Result<()> {
     }
     let mut child = crate::launch::worker("--settings-host")?.stdin(Stdio::piped()).spawn()?;
     if let Some(pipe) = child.stdin.as_mut() {
-        send_local_samples(pipe, *LOCAL_SAMPLE_TIMES.lock().unwrap())?;
+        send_widget_preview(pipe, &WIDGET_PREVIEW.lock().unwrap())?;
     }
     *open = Some(child);
     Ok(())
 }
 
-fn send_local_samples(pipe: &mut impl Write, [claude, codex]: [i64; 2]) -> io::Result<()> {
-    let mut frame = [UPDATE_LOCAL_SAMPLES; 17];
-    frame[1..9].copy_from_slice(&claude.to_le_bytes());
-    frame[9..].copy_from_slice(&codex.to_le_bytes());
-    pipe.write_all(&frame)
+fn send_widget_preview(pipe: &mut impl Write, preview: &Value) -> io::Result<()> {
+    let payload = serde_json::to_vec(preview)?;
+    if payload.len() > MAX_WIDGET_PREVIEW {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Widget preview is too large"));
+    }
+    let mut header = [UPDATE_WIDGET_PREVIEW; 5];
+    header[1..].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    pipe.write_all(&header)?;
+    pipe.write_all(&payload)
 }
 
-pub fn publish_local_samples(samples: [i64; 2]) {
+pub fn publish_widget_preview(preview: Value) {
     let mut open = OPEN.lock().unwrap();
-    let mut latest = LOCAL_SAMPLE_TIMES.lock().unwrap();
-    if *latest == samples { return; }
-    *latest = samples;
+    let mut latest = WIDGET_PREVIEW.lock().unwrap();
+    if *latest == preview { return; }
+    *latest = preview;
     if let Some(pipe) = open.as_mut().and_then(|child| child.stdin.as_mut()) {
-        let _ = send_local_samples(pipe, samples);
+        let _ = send_widget_preview(pipe, &latest);
     }
 }
 
@@ -92,7 +96,7 @@ pub fn run(print_url: bool) -> io::Result<()> {
     } else {
         crate::launch::settings_url(&url)?;
     }
-    // Reopen the address on later clicks and receive local reading times from the widget.
+    // Reopen the address on later clicks and receive readings already fetched by the widget.
     std::thread::Builder::new().name("halo-settings-control".into()).stack_size(128 * 1024)
         .spawn(move || {
             let mut input = io::stdin().lock();
@@ -100,11 +104,16 @@ pub fn run(print_url: bool) -> io::Result<()> {
             while input.read_exact(&mut command).is_ok() {
                 match command[0] {
                     REOPEN_SETTINGS if !print_url => { let _ = crate::launch::settings_url(&url); }
-                    UPDATE_LOCAL_SAMPLES => {
-                        let mut claude = [0; 8];
-                        let mut codex = [0; 8];
-                        if input.read_exact(&mut claude).and_then(|()| input.read_exact(&mut codex)).is_err() { break; }
-                        *LOCAL_SAMPLE_TIMES.lock().unwrap() = [i64::from_le_bytes(claude), i64::from_le_bytes(codex)];
+                    UPDATE_WIDGET_PREVIEW => {
+                        let mut size = [0; 4];
+                        if input.read_exact(&mut size).is_err() { break; }
+                        let size = u32::from_le_bytes(size) as usize;
+                        if size > MAX_WIDGET_PREVIEW { break; }
+                        let mut payload = vec![0; size];
+                        if input.read_exact(&mut payload).is_err() { break; }
+                        if let Ok(preview) = serde_json::from_slice(&payload) {
+                            *WIDGET_PREVIEW.lock().unwrap() = preview;
+                        }
                     }
                     _ => (),
                 }
@@ -197,6 +206,7 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str, launch_apps: bool) ->
         "settings.js" => respond(&mut stream, "200 OK", "text/javascript; charset=utf-8", include_bytes!("../settings/settings.js"))?,
         "halo.png" => respond(&mut stream, "200 OK", "image/png", include_bytes!("../assets/halo.png"))?,
         "brands.png" => respond(&mut stream, "200 OK", "image/png", include_bytes!("../assets/settings-brands.png"))?,
+        "brands-white.png" => respond(&mut stream, "200 OK", "image/png", include_bytes!("../assets/settings-brands-white.png"))?,
         "api/state" => json_response(&mut stream, "200 OK", &state())?,
         "api/setup" => json_response(&mut stream, "200 OK", &setup_state())?,
         "api/ping" => respond(&mut stream, "204 No Content", "text/plain", b"")?,
@@ -231,13 +241,14 @@ fn revision(value: &Value) -> String {
 fn state() -> Value {
     let prefs = Preferences::load().to_json();
     let catalog: Vec<_> = providers::all().into_iter().map(|p| {
+        let logo = providers::brands::index(p.id());
         let sources: Vec<_> = preferences::sources(p.id()).iter().copied()
             .filter(|mode| *mode != Source::Automatic || providers::has_automatic_usage(p.id()))
             .map(Source::key).collect();
         json!({
             "id": p.id(), "name": p.name(), "group": catalog::group(p.id()),
             "color": preferences::color_hex(p.color()), "sources": sources,
-            "logo": providers::brands::index(p.id()), "command": catalog::command(p.id()),
+            "logo": logo, "mono_logo": logo.and_then(providers::brands::mono_index), "command": catalog::command(p.id()),
             "url": p.open().url,
             "api_key": providers::accounts::key_name(p.id()),
             "key_page": providers::accounts::key_page(p.id()),
@@ -274,9 +285,10 @@ fn cli_login(id: &str) -> Option<(&'static str, bool)> {
     }
 }
 
-fn preview_sample(usage: &providers::Usage) -> Value {
+pub fn preview_sample(limits: &[providers::Limit], sampled_at: Option<i64>) -> Value {
     use providers::Reading;
-    let limits: Vec<_> = usage.limits.iter().map(|limit| {
+    use crate::pill_windows;
+    let limits: Vec<_> = limits.iter().map(|limit| {
         let (kind, amount, currency) = match limit.reading {
             Reading::PercentUsed(used) => ("percent", json!((100.0 - used).clamp(0.0, 100.0)), None),
             Reading::CountLeft(left) => ("count", json!(left), None),
@@ -284,12 +296,15 @@ fn preview_sample(usage: &providers::Usage) -> Value {
             Reading::Balance(currency, cents) => ("balance", json!(cents), Some(currency.code())),
             Reading::Spend(currency, cents) => ("spend", json!(cents), Some(currency.code())),
         };
+        let key = pill_windows::key(&limit.label);
         json!({
             "label": limit.label, "session": limit.is_session(), "resets_at": limit.resets_at,
             "kind": kind, "amount": amount, "currency": currency,
+            "window": {"key": key, "label": pill_windows::label(&key, &limit.label), "minutes": pill_windows::minutes(&key)},
+            "pill_value": crate::ui::pill_value(limit), "used_percent": limit.used_percent(),
         })
     }).collect();
-    json!({"sampled_at": usage.sampled_at, "limits": limits})
+    json!({"sampled_at": sampled_at, "limits": limits})
 }
 
 fn setup_state() -> Value {
@@ -311,7 +326,7 @@ fn setup_state() -> Value {
         };
         let timestamp = sample.as_ref().ok().and_then(|usage| usage.sampled_at);
         if let Ok(usage) = sample {
-            let mut preview = preview_sample(&usage);
+            let mut preview = preview_sample(&usage.limits, usage.sampled_at);
             if id == "claude" {
                 preview["current"] = json!(providers::claude::current_browser_reading(&usage, crate::timefmt::now()));
             }
@@ -325,8 +340,8 @@ fn setup_state() -> Value {
     let mut cli = serde_json::Map::new();
     let mut local_signins = serde_json::Map::new();
     let mut local_preview = serde_json::Map::new();
-    let samples = *LOCAL_SAMPLE_TIMES.lock().unwrap();
-    for (id, sampled_at) in LOCAL_SAMPLE_APPS.into_iter().zip(samples) {
+    let samples = WIDGET_PREVIEW.lock().unwrap().clone();
+    for id in ["claude", "codex"] {
         let (kind, app) = if id == "claude" { ("claude-code", "Claude Code") } else { ("codex", "Codex") };
         let Some((command, available)) = cli_login(id) else { continue };
         let detected_app = available.then(|| {
@@ -338,8 +353,8 @@ fn setup_state() -> Value {
         });
         cli.insert(id.into(), json!({"command":command, "signed_in":available}));
         local_signins.insert(id.into(), json!({"available":available, "kind":kind, "detected_app":detected_app}));
-        if available && sampled_at > 0 {
-            local_preview.insert(id.into(), json!({"sampled_at": sampled_at}));
+        if available && samples["local"][id].is_object() {
+            local_preview.insert(id.into(), samples["local"][id].clone());
         }
     }
     let api: serde_json::Map<_, _> = catalog::SERVICES.iter().filter_map(|app| {
@@ -353,7 +368,7 @@ fn setup_state() -> Value {
         .map(|(id, _)| {
             let sample = providers::cached::file(id);
             let available = sample.is_ok();
-            if let Ok(usage) = sample { file_preview.insert(id.clone(), preview_sample(&usage)); }
+            if let Ok(usage) = sample { file_preview.insert(id.clone(), preview_sample(&usage.limits, usage.sampled_at)); }
             (id.clone(), json!(available))
         })
         .collect();
@@ -372,7 +387,7 @@ fn setup_state() -> Value {
         }
         if entry["sync_error"].is_null() {
             if let Ok(usage) = crate::webview::usage(id) {
-                webview_preview.insert(id.clone(), preview_sample(&usage));
+                webview_preview.insert(id.clone(), preview_sample(&usage.limits, usage.sampled_at));
             }
         }
     }
@@ -382,7 +397,8 @@ fn setup_state() -> Value {
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "local_signins": local_signins, "api": api, "files": files, "update": update,
-        "preview": {"browser": browser_preview, "local": local_preview, "file": file_preview, "webview": webview_preview},
+        "preview": {"browser": browser_preview, "local": local_preview, "file": file_preview,
+            "webview": webview_preview, "api": samples["api"].as_object().cloned().unwrap_or_default()},
         "webview": webview,
     })
 }

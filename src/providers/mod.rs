@@ -62,6 +62,16 @@ impl Limit {
     pub fn expired(&self, now: i64) -> bool {
         self.resets_at.is_some_and(|at| at <= now)
     }
+
+    pub fn used_percent(&self) -> Option<f64> {
+        let used = match self.reading {
+            Reading::PercentUsed(used) => used,
+            Reading::CountLeft(left) => (1.0 - left as f64 / self.max?) * 100.0,
+            Reading::Credits(left) => (1.0 - left / self.max?) * 100.0,
+            Reading::Balance(..) | Reading::Spend(..) => return None,
+        };
+        used.is_finite().then(|| used.clamp(0.0, 100.0))
+    }
 }
 
 pub struct Usage {

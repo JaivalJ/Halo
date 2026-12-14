@@ -1,9 +1,8 @@
 //! Usage thresholds and temporary notification-area balloons.
 
-use crate::preferences::Alerts;
-use crate::providers::{self, Limit, Reading};
-use crate::{snapshot, timefmt, PREFS, STATE};
-use serde_json::json;
+use crate::providers::{self, Limit};
+use crate::{pill_windows, snapshot, timefmt, PREFS, STATE};
+use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
@@ -14,82 +13,78 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub const MESSAGE: u32 = WM_APP + 6;
 pub const TIMER: usize = 3;
 const TIMEOUT_MS: u32 = 60_000;
-type MeterKey = (String, String, Option<i64>);
+// A legacy entry has no threshold, so it covers the rest of its reset window.
+type Fired = (String, String, Option<i64>, Option<u8>);
 
 struct Alert {
-    key: MeterKey,
+    crossed: Vec<Fired>,
     text: String,
 }
 
 struct Notifications {
-    fired: Vec<MeterKey>,
+    fired: Vec<Fired>,
     active: Option<(u32, String)>,
     next_id: u32,
 }
 
 thread_local! {
     static NOTIFICATIONS: RefCell<Notifications> = RefCell::new(Notifications {
-        fired: serde_json::from_value(snapshot::read(&providers::browser_data_file("usage-alerts.json"))).unwrap_or_default(),
+        fired: read_fired(snapshot::read(&providers::browser_data_file("usage-alerts.json"))),
         active: None,
         next_id: 0,
     });
 }
 
-fn threshold(reading: &Limit, setting: Alerts) -> Option<String> {
-    let percent = match setting {
-        Alerts::Off => return None,
-        Alerts::At80 => 80.0,
-        Alerts::At90 => 90.0,
-    };
-    match reading.reading {
-        Reading::PercentUsed(used) if used >= percent => Some(format!("{used:.0}% used")),
-        Reading::CountLeft(left) if reading.max.is_some_and(|max| (left as f64) * 10.0 < max) => {
-            Some(format!("{left} left"))
-        }
-        Reading::Credits(left) if reading.max.is_some_and(|max| left * 10.0 < max) => {
-            Some(format!("{left:.2} left"))
-        }
-        _ => None,
-    }
+fn read_fired(value: Value) -> Vec<Fired> {
+    value.as_array().into_iter().flatten().filter_map(|entry| {
+        let (id, label, reset, threshold) = serde_json::from_value::<Fired>(entry.clone()).ok().or_else(|| {
+            let (id, label, reset) = serde_json::from_value::<(String, String, Option<i64>)>(entry.clone()).ok()?;
+            Some((id, label, reset, None))
+        })?;
+        Some((id, pill_windows::key(&label), reset, threshold))
+    }).collect()
 }
 
 fn candidate(
-    id: &str, name: &str, meter: &Limit, sampled_at: i64, now: i64, setting: Alerts, fired: &[MeterKey],
+    id: &str, name: &str, meter: &Limit, sampled_at: i64, now: i64, thresholds: &[u8], fired: &[Fired],
 ) -> Option<Alert> {
     if now.saturating_sub(sampled_at) >= 24 * 60 * 60 || meter.expired(now) { return None; }
-    let usage = threshold(meter, setting)?;
+    let used = meter.used_percent()?;
     let label = if id == "muse" && meter.label.starts_with("Extra tokens") {
         "Extra tokens"
-    } else if meter.is_session() {
-        "5-hour"
     } else {
         &meter.label
     };
-    let key = (id.into(), label.into(), meter.resets_at);
-    if fired.contains(&key) { return None; }
-    let mut text = format!("{name}: {label} limit {usage}");
+    let key = pill_windows::key(label);
+    let crossed: Vec<_> = thresholds.iter().copied().filter(|&threshold| {
+        used >= f64::from(threshold) && !fired.iter().any(|(app, label, reset, previous)| {
+            app == id && *label == key && *reset == meter.resets_at && previous.is_none_or(|n| n == threshold)
+        })
+    }).map(|threshold| (id.into(), key.clone(), meter.resets_at, Some(threshold))).collect();
+    let highest = crossed.iter().filter_map(|entry| entry.3).max()?;
+    let label = pill_windows::label(&key, label);
+    let mut text = format!("{name}: {label} limit crossed {highest}% used");
     if let Some(reset) = meter.resets_at {
         text.push_str(&format!(" · resets in {}", timefmt::countdown(reset - now)));
     }
-    Some(Alert { key, text })
+    Some(Alert { crossed, text })
 }
 
 pub unsafe fn refresh(hwnd: HWND) {
-    let setting = PREFS.lock().unwrap().alerts;
-    if setting == Alerts::Off {
+    let prefs = PREFS.lock().unwrap().clone();
+    if prefs.alerts.is_empty() {
         dismiss(hwnd);
         return;
     }
     let now = timefmt::now();
     let Some((icon, alert)) = NOTIFICATIONS.with_borrow_mut(|notifications| {
         if notifications.active.is_some() { return None; }
-        notifications.fired.retain(|(_, _, reset)| reset.is_none_or(|at| at > now));
-        let prefs = PREFS.lock().unwrap();
+        notifications.fired.retain(|(_, _, reset, _)| reset.is_none_or(|at| at > now));
         let rows = STATE.lock().unwrap();
         let alert = crate::visible_rows(&rows, &prefs).into_iter().find_map(|row| {
             let at = row.updated_at?;
             row.limits.iter().find_map(|meter|
-                candidate(&row.id, &row.name, meter, at, now, setting, &notifications.fired))
+                candidate(&row.id, &row.name, meter, at, now, &prefs.alerts, &notifications.fired))
         })?;
         notifications.next_id = notifications.next_id.wrapping_add(1);
         Some((notifications.next_id, alert))
@@ -97,8 +92,8 @@ pub unsafe fn refresh(hwnd: HWND) {
 
     if show(hwnd, icon, &alert.text) {
         NOTIFICATIONS.with_borrow_mut(|notifications| {
-            notifications.active = Some((icon, alert.key.0.clone()));
-            notifications.fired.push(alert.key);
+            notifications.active = Some((icon, alert.crossed[0].0.clone()));
+            notifications.fired.extend(alert.crossed);
             let path = providers::browser_data_file("usage-alerts.json");
             let _ = snapshot::write(&path, &json!(notifications.fired));
         });
@@ -164,39 +159,53 @@ pub unsafe fn callback(hwnd: HWND, icon: u32, event: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::Reading;
 
     #[test]
-    fn threshold_crossing_alerts_once_in_each_reset_window() {
+    fn thresholds_fire_in_sequence_and_only_once_in_each_reset_window() {
         let now = 100_000;
-        let sample = |percent, reset| Limit::percent("Session", percent, Some(reset));
-        let alert = |meter: &Limit, fired: &[MeterKey]| candidate(
-            "claude", "Claude", meter, now - 1, now, Alerts::At90, fired,
+        let reset = now + 6000;
+        let sample = |percent| Limit::percent("Session", percent, Some(reset));
+        let alert = |meter: &Limit, fired: &[Fired]| candidate(
+            "claude", "Claude", meter, now - 1, now, &[80, 90], fired,
         );
-        assert!(alert(&sample(89.99, now + 6000), &[]).is_none());
-        let first = alert(&sample(90.0, now + 6000), &[]).unwrap();
-        assert_eq!(first.text, "Claude: 5-hour limit 90% used · resets in 1h 40m");
-        let fired: Vec<MeterKey> = serde_json::from_value(json!([first.key])).unwrap();
-        assert!(alert(&sample(97.0, now + 6000), &fired).is_none());
-        assert!(alert(&sample(97.0, now + 12000), &fired).is_some());
-        assert!(alert(&sample(99.0, now), &[]).is_none());
-        assert!(candidate("claude", "Claude", &sample(95.0, now + 6000), now - 86400,
-            now, Alerts::At90, &[]).is_none());
+        assert!(alert(&sample(79.99), &[]).is_none());
+        let first = alert(&sample(81.0), &[]).unwrap();
+        assert_eq!(first.text, "Claude: 5-hour limit crossed 80% used · resets in 1h 40m");
+        let mut fired = read_fired(json!(first.crossed));
+        assert!(alert(&sample(89.99), &fired).is_none());
+        let second = alert(&sample(90.0), &fired).unwrap();
+        assert_eq!(second.crossed, [("claude".into(), "session".into(), Some(reset), Some(90))]);
+        fired.extend(second.crossed);
+        assert!(alert(&sample(97.0), &fired).is_none());
+        assert!(alert(&Limit::percent("5h", 97.0, Some(reset)), &fired).is_none());
+        assert!(alert(&Limit::percent("Weekly", 97.0, Some(reset)), &fired).is_some());
+        assert!(alert(&Limit::percent("Session", 97.0, Some(reset + 60)), &fired).is_some());
+        assert!(alert(&Limit::percent("Session", 99.0, Some(now)), &[]).is_none());
+        assert!(candidate("claude", "Claude", &sample(95.0), now - 86400, now, &[90], &[]).is_none());
     }
 
     #[test]
-    fn counts_and_credits_need_a_max_and_use_strictly_less_than_ten_percent() {
+    fn a_jump_reports_the_highest_threshold_and_records_all_crossed() {
+        let meter = Limit::percent("Weekly", 97.0, None);
+        let alert = |thresholds: &[u8], fired: &[Fired]| candidate("codex", "Codex", &meter, 120, 120, thresholds, fired);
+        let first = alert(&[80, 90, 95, 99], &[]).unwrap();
+        assert_eq!(first.text, "Codex: Weekly limit crossed 95% used");
+        assert_eq!(first.crossed.iter().map(|entry| entry.3.unwrap()).collect::<Vec<_>>(), [80, 90, 95]);
+        assert!(alert(&[80, 90, 95, 99], &read_fired(json!(first.crossed))).is_none());
+        assert!(alert(&[], &[]).is_none());
+        assert!(alert(&[80, 90], &read_fired(json!([["codex", "Weekly", null]]))).is_none());
+    }
+
+    #[test]
+    fn counts_and_credits_use_the_reported_max_and_selected_threshold() {
         let mut meter = Limit { label: "Research".into(), reading: Reading::CountLeft(4),
             max: None, resets_at: None };
-        assert!(threshold(&meter, Alerts::At80).is_none());
-        meter.max = Some(40.0);
-        assert!(threshold(&meter, Alerts::At80).is_none());
-        meter.reading = Reading::CountLeft(3);
-        assert_eq!(threshold(&meter, Alerts::At80).as_deref(), Some("3 left"));
-        meter.reading = Reading::Credits(0.25);
-        assert!(threshold(&meter, Alerts::At90).is_some());
-        assert!(threshold(&meter, Alerts::Off).is_none());
-        let percent = Limit::percent("Weekly", 80.0, None);
-        assert!(threshold(&percent, Alerts::At80).is_some());
-        assert!(threshold(&percent, Alerts::At90).is_none());
+        let alert = |meter: &Limit| candidate("gemini", "Gemini", meter, 100, 100, &[80, 90], &[]);
+        assert!(alert(&meter).is_none());
+        meter.max = Some(20.0);
+        assert_eq!(alert(&meter).unwrap().crossed[0].3, Some(80));
+        meter.reading = Reading::Credits(1.5);
+        assert_eq!(alert(&meter).unwrap().crossed[1].3, Some(90));
     }
 }
