@@ -23,7 +23,7 @@
     try {
       response = await fetch(new URL(path, location.origin), {
         credentials: "same-origin",
-        redirect: "error",
+        redirect: "manual",
         cache: "no-store",
         signal: AbortSignal.timeout(12_000),
         headers: { accept: "application/json", ...headers },
@@ -32,6 +32,7 @@
     } catch {
       throw new SyncFailure("request_failed");
     }
+    if (response.type === "opaqueredirect") throw new SyncFailure("authentication", "signed_out");
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) throw new SyncFailure("authentication", "signed_out");
       throw new SyncFailure("http_status");

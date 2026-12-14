@@ -132,7 +132,13 @@ fn serve(listener: TcpListener, host: &str, prefix: &str, launch_apps: bool) {
         if remaining.is_zero() || unsafe { WSAPoll(&mut fd, 1, remaining.as_millis() as i32 + 1) } <= 0 {
             break;
         }
-        let Ok((stream, _)) = listener.accept() else { break };
+        let stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            // A client that aborts between poll and accept must not end the server.
+            Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => continue,
+            Err(_) => break,
+        };
         if let Ok(true) = handle(stream, host, prefix, launch_apps) {
             alive = Instant::now();
         }

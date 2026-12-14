@@ -286,10 +286,17 @@ fn install(locations: &Locations, source_exe: &Path, open_settings: bool) -> io:
         fs::create_dir(&bundle)?;
         let size = copy_bundle(source_exe, &bundle)?;
 
-        if let Some(widget) = Widget::find()? { widget.stop()?; }
-        if existed { move_previous(&locations.install, &previous)?; }
+        let stopped = match Widget::find()? { Some(widget) => { widget.stop()?; true } None => false };
+        // If the swap fails after the widget was closed, relaunch the old install so Halo is not left closed.
+        let restart_old = || if stopped && existed { let _ = start(&locations.install.join(EXE_NAME), false); };
+        if existed {
+            if let Err(error) = move_previous(&locations.install, &previous) {
+                restart_old();
+                return Err(error);
+            }
+        }
         if let Err(error) = fs::rename(&bundle, &locations.install) {
-            if existed { fs::rename(&previous, &locations.install)?; }
+            if existed { fs::rename(&previous, &locations.install)?; restart_old(); }
             return Err(error);
         }
 
