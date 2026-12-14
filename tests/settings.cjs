@@ -27,7 +27,7 @@ const env = {
 let processHandle;
 let base;
 const updateRequests = [];
-const release = "v0.10.1";
+const release = "v0.99.0";
 const unreadable = "Couldn't read Gemini's usage. The site may have changed; check for a Halo update.";
 const signedOut = "Sign in to Gemini in Chrome to update.";
 
