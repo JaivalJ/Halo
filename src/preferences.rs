@@ -13,7 +13,7 @@ pub enum Alerts { Off, At80, #[default] At90 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Click { #[default] Automatic, Browser, Chat, Desktop, PerplexityApp, Cli, None }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Source { #[default] Automatic, Local, Browser, Webview, Api, File, Shortcut }
+pub enum Source { #[default] Automatic, Local, Browser, MuseApp, Webview, Api, File, Shortcut }
 
 macro_rules! settings_values {
     ($type:ident, $($item:ident = $key:literal),+ $(,)?) => {
@@ -34,7 +34,7 @@ settings_values!(Summary, Weekly = "weekly", Session = "session", Tightest = "ti
 settings_values!(Alerts, Off = "off", At80 = "80", At90 = "90");
 settings_values!(Click, Automatic = "automatic", Browser = "browser", Chat = "chat", Desktop = "desktop",
     PerplexityApp = "perplexity-app", Cli = "cli", None = "none");
-settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", Webview = "webview",
+settings_values!(Source, Automatic = "automatic", Local = "local", Browser = "browser", MuseApp = "muse-app", Webview = "webview",
     Api = "api", File = "file", Shortcut = "shortcut");
 
 #[derive(Clone, Default, Eq, PartialEq)]
@@ -206,7 +206,8 @@ pub fn sources(id: &str) -> &'static [Source] {
     use Source::*;
     match id {
         "claude" | "codex" => &[Automatic, Local, Browser, File, Shortcut],
-        "muse" | "gemini" => &[Automatic, Browser, File, Shortcut],
+        "muse" => &[Automatic, MuseApp, Browser, File, Shortcut],
+        "gemini" => &[Automatic, Browser, File, Shortcut],
         _ if crate::webview::supports(id) => &[Automatic, Webview, Browser, File, Shortcut],
         _ if providers::has_web_usage(id) => &[Automatic, Browser, File, Shortcut],
         _ if providers::accounts::supports(id) => &[Automatic, Api, File, Shortcut],
@@ -217,6 +218,10 @@ pub fn sources(id: &str) -> &'static [Source] {
 pub fn allows_browser(id: &str, prefs: &Preferences) -> bool {
     prefs.enabled(id) && sources(id).contains(&Source::Browser)
         && matches!(effective_source(id, prefs.provider(id).source), Source::Automatic | Source::Browser)
+}
+
+pub fn allows_muse_app(prefs: &Preferences) -> bool {
+    prefs.enabled("muse") && matches!(prefs.provider("muse").source, Source::Automatic | Source::MuseApp)
 }
 
 pub fn effective_source(id: &str, source: Source) -> Source {

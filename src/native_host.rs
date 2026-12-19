@@ -76,11 +76,13 @@ fn handle(buf: &[u8]) -> Value {
 
 fn save(v: &Value) -> bool {
     if let Some(event) = v["chat_event"].as_str() {
-        return forward_chat_event(event, v);
+        return crate::preferences::allows_browser("muse", &crate::preferences::Preferences::load())
+            && forward_chat_event(event, v);
     }
     if v.get("error").is_some() {
         let Some(id) = v["provider"].as_str() else { return false };
         if !crate::preferences::allows_browser(id, &crate::preferences::Preferences::load()) { return false; }
+        if id == "muse" { return save_muse(crate::preferences::Source::Browser, v, true); }
         let Some(error) = crate::sync_status::failure(v) else { return false };
         return save_usage(crate::sync_status::path(id), error, true);
     }
@@ -99,25 +101,15 @@ fn save(v: &Value) -> bool {
         return save_usage(crate::providers::gemini::data_file(), data, false);
     }
     if !crate::preferences::allows_browser("muse", &crate::preferences::Preferences::load()) { return false; }
-    let percent = |k: &str| v[k].as_f64().filter(|x| x.is_finite() && (0.0..=100.0).contains(x));
-    let label = |k: &str| {
-        v[k].as_str()
-            .filter(|s| s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || " .,".contains(c)))
-            .map(String::from)
-    };
-    if percent("weekly_used_percent").is_none() && percent("extra_used_percent").is_none() {
-        return false;
-    }
-    let data = json!({
-        "updated_at": crate::timefmt::now(),
-        "plan": label("plan"),
-        "weekly_used_percent": percent("weekly_used_percent"),
-        "weekly_resets_at": v["weekly_resets_at"].as_i64(),
-        "extra_used_percent": percent("extra_used_percent"),
-        "extra_left": label("extra_left"),
-    });
+    save_muse(crate::preferences::Source::Browser, v, false)
+}
 
-    save_usage(crate::providers::muse::data_file(), data, false)
+pub fn save_muse(source: crate::preferences::Source, message: &Value, failed: bool) -> bool {
+    let data = if failed { crate::sync_status::failure(message) } else { crate::providers::muse::snapshot(message) };
+    let Some(data) = data else { return false };
+    if crate::providers::muse::save(source, data, failed).is_err() { return false; }
+    notify_usage_changed();
+    true
 }
 
 fn write_snapshot(path: std::path::PathBuf, data: Value) -> bool {
@@ -142,7 +134,7 @@ pub fn notify_usage_changed() {
 
 /// Atlas finished a reply while Muse was in the background ("done"), or you looked at Muse
 /// ("seen"). Handed to the running widget like a CLI hook event.
-fn forward_chat_event(event: &str, v: &Value) -> bool {
+pub fn forward_chat_event(event: &str, v: &Value) -> bool {
     let event = match event {
         "done" => "app-done",
         "seen" => "app-seen",

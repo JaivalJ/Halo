@@ -10,7 +10,7 @@ const catalogGroups = [
 ];
 const sourceLabels = {
   automatic: "Automatic", local: "Command-line (terminal) account", browser: "Chrome extension",
-  webview: "Sign in inside Halo",
+  webview: "Sign in inside Halo", "muse-app": "Muse app",
   api: "API key", file: "Local usage file", shortcut: "Shortcut only",
 };
 const clickLabels = {
@@ -182,7 +182,7 @@ const miniStampLabels = {
 };
 
 const methodNames = {
-  browser: "Chrome", local: "terminal sign-in", webview: "sign-in inside Halo",
+  browser: "Chrome", local: "terminal sign-in", webview: "sign-in inside Halo", "muse-app": "Muse app",
   api: "API key", file: "local usage file", shortcut: "shortcut",
 };
 
@@ -203,6 +203,7 @@ function activeSource(app) {
   if (app.sources.includes("webview") && (embedded?.session_present && embedded.sync_error !== "signed_out"
       || embedded?.sync_error && (!browser?.sampled_at || browser.sync_error)
       || extensionState !== "installed" && !setup.chrome_version && !browser?.sampled_at)) return "webview";
+  if (app.id === "muse" && setup.muse_app?.enabled && setup.muse_app.automatic === "muse-app") return "muse-app";
   if (app.sources.includes("browser")) return "browser";
   if (app.sources.includes("api")) return "api";
   return "shortcut";
@@ -221,6 +222,14 @@ function appConnection(app, source = activeSource(app)) {
     if (!setup.extension_present && extensionState !== "installed") {
       return { state: "attention", note: "Chrome extension folder missing" };
     }
+  }
+  if (source === "muse-app") {
+    const desktop = setup.muse_app;
+    if (!desktop?.enabled) return { state: "waiting", note: "Turn on usage from the Muse app." };
+    if (!desktop.reachable) return { state: "waiting", note: "Restart Muse to connect.", miniNote: "Waiting for Muse" };
+    if (desktop.sync_error) return { state: "attention", note: desktop.sync_error };
+    if (desktop.sampled_at) return { state: "connected", sampled: desktop.sampled_at };
+    return { state: "waiting", note: "Open Muse Settings once to load usage.", miniNote: "Waiting for usage" };
   }
   if (source === "webview") {
     const attempt = webviewSignins.get(app.id);
@@ -446,6 +455,10 @@ function providerOptions(app, mark) {
       sourceNote.textContent = "Reading file: %APPDATA%\\Halo\\usage\\" + app.id + ".json";
     } else if ((source === "api" || source === "automatic") && app.api_key) {
       sourceNote.textContent = "Add or replace your provider key in Set up.";
+    } else if (source === "muse-app") {
+      sourceNote.textContent = "Reads usage from your signed-in Muse app.";
+    } else if (source === "automatic" && app.id === "muse") {
+      sourceNote.textContent = "Uses the Muse app when connected, then falls back to Chrome.";
     } else if (source === "webview") {
       sourceNote.textContent = "Halo reads usage through a separate sign-in on this PC.";
     } else if (source === "automatic" && app.sources.includes("webview")) {
@@ -485,6 +498,7 @@ function providerOptions(app, mark) {
   clickField.querySelector("select").setAttribute("aria-describedby", clickNote.id);
   const usageControl = make("div", "");
   usageControl.append(usageField, sourceNote);
+  if (app.id === "muse") usageControl.append(museAppControl());
   const clickControl = make("div", "");
   clickControl.append(clickField, clickNote);
   row.append(usageControl, clickControl);
@@ -657,11 +671,11 @@ function updateLibraryPass(app, row, animate = false) {
 }
 
 function isShortcutOnly(app) {
-  return !app.sources.some(source => ["browser", "local", "api"].includes(source));
+  return !app.sources.some(source => ["muse-app", "browser", "local", "api"].includes(source));
 }
 
 function availability(app) {
-  const methods = ["browser", "local", "api"].filter(source => app.sources.includes(source)).map(source => methodNames[source]);
+  const methods = ["muse-app", "browser", "local", "api"].filter(source => app.sources.includes(source)).map(source => methodNames[source]);
   if (!methods.length) return "Shortcut or local usage file";
   return capitalize(new Intl.ListFormat("en", { type: "disjunction" }).format(methods));
 }
@@ -812,6 +826,55 @@ function renderPicker(entries) {
   }
 }
 
+let changingMuseApp = false;
+
+function museAppControl() {
+  const control = make("div", "muse-app-control");
+  const toggle = make("input", "switch");
+  toggle.type = "checkbox";
+  toggle.setAttribute("role", "switch");
+  const label = make("label", "muse-app-label");
+  label.append(toggle, document.createTextNode("Read usage from the Muse app"));
+  const status = make("p", "source-note muse-app-status");
+  status.setAttribute("role", "status");
+  const help = make("p", "source-note",
+    "This lets programs on this PC control the Muse window while it?s on. Restart Muse after changing this setting.");
+  control.append(label, help, status);
+  updateMuseAppControl(control);
+  toggle.addEventListener("change", async () => {
+    if (changingMuseApp) return;
+    changingMuseApp = true;
+    toggle.disabled = true;
+    try {
+      const state = await request("api/muse-app", { enabled: toggle.checked });
+      setup.muse_app = { ...setup.muse_app, ...state };
+      changingMuseApp = false;
+      updateConnections();
+      updatePreview();
+      void checkConnection(false, true);
+    } catch (error) {
+      changingMuseApp = false;
+      updateMuseAppControl(control);
+      if (!(error instanceof SettingsClosed)) status.textContent = error.message;
+    } finally {
+      changingMuseApp = false;
+      toggle.disabled = false;
+    }
+  });
+  return control;
+}
+
+function updateMuseAppControl(control) {
+  if (changingMuseApp) return;
+  const toggle = control.querySelector("input");
+  const state = setup.muse_app;
+  toggle.checked = Boolean(state?.enabled);
+  const status = control.querySelector(".muse-app-status");
+  const port = state?.reachable ? "Debug port reachable." : "Debug port not reachable.";
+  const text = (state?.enabled ? "On. " : "Off. ") + port;
+  if (status.textContent !== text) status.textContent = text;
+}
+
 function renderInstructions(app) {
   const box = $("app-instructions");
   box.replaceChildren();
@@ -870,6 +933,16 @@ function renderInstructions(app) {
     actions.append(install, reload, open, copy);
     card.append(state, syncNote, actions, address);
     methods.set("browser", card);
+  }
+
+  if (app.id === "muse") {
+    const card = connectionCard("Use the Muse app");
+    const connect = connectionButton("Use the Muse app for usage", app, "muse-app");
+    const state = make("p", "reading-note");
+    state.id = "muse-app-reading";
+    state.setAttribute("role", "status");
+    card.append(museAppControl(), state, connect);
+    methods.set("muse-app", card);
   }
 
   if (app.sources.includes("webview")) {
@@ -1020,7 +1093,8 @@ function renderInstructions(app) {
   box.append(...methods.values());
   const alternate = $("pass-alternate");
   let manualMethod;
-  const alternateMethod = methods.has("local") ? "local" : methods.has("webview") ? "webview" : undefined;
+  const alternateMethod = methods.has("muse-app") ? "muse-app"
+    : methods.has("local") ? "local" : methods.has("webview") ? "webview" : undefined;
   const source = selectedSource(app);
   manual.open = source === "file";
   manual.addEventListener("toggle", () => {
@@ -1031,7 +1105,8 @@ function renderInstructions(app) {
     shownMethod = method;
     for (const [key, card] of methods) card.hidden = key !== method;
     if (reading && alternateMethod) {
-      const other = alternateMethod === "webview" ? "Sign in inside Halo instead"
+      const other = alternateMethod === "muse-app" ? "Use the Muse app instead"
+        : alternateMethod === "webview" ? "Sign in inside Halo instead"
         : app.id === "claude" ? "Use Claude Code instead" : "Use the Codex terminal instead";
       alternate.textContent = method === "browser" ? other : "Use Chrome instead";
     }
@@ -1088,6 +1163,7 @@ function renderPassFields(app, method) {
       browser: ["Chrome", limits, "This PC only"],
       local: ["Your " + localSigninName(app.id) + " sign-in", limits, "This PC only"],
       webview: ["Your sign-in inside Halo", limits, "This PC only"],
+      "muse-app": ["Muse app", limits, "This PC only"],
       api: ["Your provider’s API", knownMeters[app.id] || "Available usage and spend", "Key on this PC"],
       file: ["Local usage file", "Limits in your file", "This PC only"],
       shortcut: ["App website", "A shortcut", "Your widget"],
@@ -1312,6 +1388,12 @@ function renderMethodStatus(settled) {
   const outdated = extensionState === "outdated";
   const warning = $("extension-outdated").textContent;
   const installed = extensionState === "installed";
+  const desktop = $("muse-app-reading");
+  if (desktop) {
+    const connection = appConnection(catalog.find(app => app.id === "muse"), "muse-app");
+    const text = connection.sampled ? "Last reading from the Muse app " + lastReading(connection.sampled) : connection.note;
+    if (desktop.textContent !== text) desktop.textContent = text;
+  }
   const browser = $("browser-reading");
   if (browser) {
     const syncError = setup.readings[setupApp]?.sync_error;
@@ -1396,6 +1478,7 @@ function renderUpdateBanner() {
 }
 
 function updateConnections() {
+  for (const control of document.querySelectorAll(".muse-app-control")) updateMuseAppControl(control);
   updateExtensionState();
   if (view === "setup") renderSetup();
   if (view === "widget") {
@@ -1423,7 +1506,8 @@ async function checkConnection(refresh = false, supersede = false) {
   try {
     const data = await pending;
     if (pending !== pendingConnection) return;
-    const previewChanged = JSON.stringify([setup.preview, setup.local_signins]) !== JSON.stringify([data.preview, data.local_signins]);
+    const previewChanged = setup.muse_app?.automatic !== data.muse_app?.automatic
+      || JSON.stringify([setup.preview, setup.local_signins]) !== JSON.stringify([data.preview, data.local_signins]);
     setup = data;
     renderUpdateBanner();
     updateConnections();
@@ -1576,6 +1660,8 @@ async function connectApp(app, method, key, accountId, reading) {
           : "Halo is tracking " + app.name + " with your terminal sign-in.";
     } else if (method === "api") {
       result.textContent = "Halo is using your API key to check " + app.name + " usage.";
+    } else if (method === "muse-app") {
+      result.textContent = "Halo will read usage from Muse when the app is connected.";
     } else if (method === "file") {
       result.textContent = reading ? "Reading imported. Halo will display it in the widget."
         : "Halo will read usage from the file shown above.";

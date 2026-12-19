@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub enum Error {
     Unreadable,
     SignedOut,
+    MuseAppSignedOut,
 }
 
 impl Error {
@@ -24,13 +25,18 @@ impl Error {
         match self {
             Self::Unreadable => format!("Couldn't read {app}'s usage. The site may have changed; check for a Halo update."),
             Self::SignedOut => format!("Sign in to {app} in Chrome to update."),
+            Self::MuseAppSignedOut => "Sign in to the Muse app to update.".into(),
         }
+    }
+
+    pub fn for_muse_app(self) -> Self {
+        if self == Self::SignedOut { Self::MuseAppSignedOut } else { self }
     }
 
     pub fn webview_message(self, app: &str) -> String {
         match self {
             Self::SignedOut => format!("Sign in to {app} inside Halo to update."),
-            Self::Unreadable => self.message(app),
+            _ => self.message(app),
         }
     }
 }

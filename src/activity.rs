@@ -234,6 +234,9 @@ pub unsafe fn app_of_window(hwnd: HWND) -> Option<&'static str> {
     if path.contains("\\windowsapps\\openai.codex_") {
         return Some("codex");
     }
+    if path.contains("\\windowsapps\\facebook.muse_") && path.ends_with("\\muse.root.exe") {
+        return Some("muse");
+    }
     if path.ends_with("\\chrome.exe") {
         let mut buf = [0u16; 512];
         let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);

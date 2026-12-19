@@ -17,7 +17,7 @@ Halo is a small, always-on-top Windows widget that shows how much usage you have
 
    Halo isn’t code-signed, so Windows SmartScreen may warn you the first time you open it. Choose **More info**, then **Run anyway**. To check the download, compare it with `SHA256SUMS.txt` from the same release.
 2. Open `Halo.exe` and choose **Install** (recommended) or **Keep portable**. Install copies Halo and its bundled extension to your Windows user folder, adds a Start menu shortcut and an Installed apps entry, and keeps your start-with-Windows setting if you enabled it. Keep portable runs the app from the folder you extracted. Both choices register Halo with Chrome so the extension can send readings to the widget. When Halo opens, the widget appears at the edge of your screen and Settings opens to **Set up** in your default browser.
-3. If an app you want to track uses Chrome, add the Halo extension once in that Chrome profile. Gemini, Kimi, and Muse use the extension.
+3. If an app you want to track uses Chrome, add the Halo extension once in that Chrome profile. Gemini and Kimi use the extension. Muse can also connect directly to its Windows app.
    1. Type `chrome://extensions` in Chrome’s address bar.
    2. Turn on **Developer mode** (top right).
    3. Choose **Load unpacked** (top left) and select the `extension` folder shown in **Set up**. If you kept Halo portable, use the folder next to the `Halo.exe` you opened.
@@ -36,7 +36,7 @@ Halo is a small, always-on-top Windows widget that shows how much usage you have
    | Grok | Inside Halo or Chrome | Sign in to Grok. Halo reads the free-tier limits Grok reports. |
    | Mistral Le Chat | Inside Halo or Chrome | Sign in to Le Chat. |
    | Kimi | Chrome | Sign in to Kimi and open the subscription page with the usage meter visible. |
-   | Muse | Chrome | Open Muse and sign in. |
+   | Muse | Muse Windows app or Chrome | In Halo?s Muse setup, turn on **Read usage from the Muse app**, then restart Muse and sign in. For Chrome, open Muse and sign in. |
    | Developer APIs | API key | Pick the API tracker, follow its key link, and paste your provider key. |
    | Shortcut apps | Optional local usage file | Add a shortcut to open the app from the widget, or import usage if you can export it. |
 
@@ -98,7 +98,7 @@ Right-click the widget and choose **Exit**. Download and extract the new ZIP. If
 
 ## Privacy
 
-Halo stores preferences and usage readings on your PC in `%APPDATA%\Halo`. Windows encrypts saved API keys for your Windows account. The extension sends usage and sync status to the local widget. For Muse, that can include reply status and a short excerpt used as a widget label. Halo makes usage requests only to the providers you connect. The optional update check contacts `api.github.com` and is off by default. Halo collects no telemetry.
+Halo stores preferences and usage readings on your PC in `%APPDATA%\Halo`. Windows encrypts saved API keys for your Windows account. The extension sends usage and sync status to the local widget. Muse usage readings from either source can include reply status and a short excerpt used as a widget label. Halo makes usage requests only to the providers you connect. The optional update check contacts `api.github.com` and is off by default. Halo collects no telemetry.
 
 Halo can reuse your local Claude Code and Codex sign-ins to request account usage from Anthropic and OpenAI, respectively. Halo reads these sign-ins in place. **Sign in inside Halo** stores its own WebView2 sessions on this PC.
 
@@ -166,7 +166,8 @@ In **Apps**, you can let Halo select the source for an app’s usage, choose a s
 - Claude uses the existing Claude Code sign-in first, then falls back to Chrome. If Anthropic rate limits Claude Code usage requests, Halo waits and honors any longer retry delay from Anthropic. Chrome sync needs an account response that lists exactly one Claude organization.
 - ChatGPT / Codex shows the usage windows OpenAI reports. By default, Halo uses the sign-in saved by Codex desktop or CLI first, then falls back to Chrome. If you had separate ChatGPT and Codex tiles, Halo keeps the Codex tile’s order and settings.
 - Gemini shows the five-hour and weekly meters Google reports for your plan. [Gemini Apps Help](https://support.google.com/gemini/answer/16275805)
-- Muse sends usage and reply status through the Chrome extension.
+- Muse sends usage and reply status from its Windows app or the Chrome extension. **Automatic** prefers a current reading from the connected Windows app and falls back to Chrome. Click the Muse icon to open the Store app when installed or the website otherwise.
+- **Read usage from the Muse app** opens a local WebView2 debug port. While it?s on, other programs on this PC can control the Muse window. Turn the setting off and restart Muse to close the port. If the first reading is pending, open Muse Settings once to load usage.
 - Cursor shows included usage and any separate model pools returned by your signed-in dashboard.
 - Perplexity and Mistral Le Chat show the remaining counts the provider returns for each feature. You can read Perplexity usage while you work in the desktop app, Comet, or the browser.
 - Kimi reads membership credit usage from the signed-in subscription page. Keep the meter visible while it syncs. Refresh the page for a new sample if the displayed reading stays the same. [Kimi subscription page](https://www.kimi.com/membership/subscription?tab=quota), [Kimi membership help](https://www.kimi.com/en/help/membership/membership-account-query)

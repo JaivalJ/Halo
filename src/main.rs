@@ -13,6 +13,7 @@ mod distribution;
 mod gfx;
 mod http;
 mod launch;
+mod muse_app;
 mod native_host;
 mod preferences;
 mod providers;
@@ -815,6 +816,7 @@ unsafe fn monitor_area(monitor: HMONITOR) -> RECT {
 // ---- fetching ---------------------------------------------------------------
 
 fn spawn_fetch() {
+    muse_app::start_if_enabled(&PREFS.lock().unwrap());
     queue_fetch(FETCH_ALL);
     updates::check_if_due(PREFS.lock().unwrap().check_for_updates);
 }
@@ -841,28 +843,36 @@ fn fetch_usage(browser_only: bool) {
     let known = providers::all();
     let results: Vec<_> = prefs.visible.iter().filter_map(|id| {
         let source = prefs.provider(id).source;
-        let effective = preferences::effective_source(id, source);
+        let muse = id == "muse" && matches!(source, Source::Automatic | Source::Browser | Source::MuseApp);
+        let effective = if muse && source == Source::Automatic {
+            providers::muse::widget_source()
+        } else {
+            preferences::effective_source(id, source)
+        };
         let embedded = effective == Source::Webview;
         let chrome = preferences::allows_browser(id, &prefs);
-        if browser_only && !embedded && !chrome { return None; }
+        if browser_only && !embedded && !chrome && !muse { return None; }
         if embedded && !browser_only { let _ = webview::launch_poll(id); }
-        let selected = if browser_only && !embedded { Source::Browser } else { effective };
+        let selected = if browser_only && !embedded && !muse { Source::Browser } else { effective };
         let result = match known.iter().find(|p| p.id() == id) {
             Some(provider) => providers::usage_from(provider.as_ref(), selected),
             None if selected == Source::File => providers::cached::file(id),
             None => Ok(providers::Usage::new(None, vec![])),
         };
-        let sync_error = if embedded { webview::sync_error(&webview::reading(id)) }
+        let sync_error = if muse { providers::muse::sync_error(effective).map(|error| {
+            if effective == Source::MuseApp { error.for_muse_app() } else { error }
+        }) }
+            else if embedded { webview::sync_error(&webview::reading(id)) }
             else if chrome { sync_status::current(id) } else { None };
-        Some((id, source, effective, result, sync_error))
+        Some((id, source, effective, result, sync_error, muse))
     }).collect();
     let (changed, local_samples) = {
         let current = PREFS.lock().unwrap();
         let mut st = STATE.lock().unwrap();
         let mut changed = false;
-        for (id, source, effective, result, sync_error) in results {
+        for (id, source, effective, result, sync_error, muse) in results {
             if !current.enabled(id) || current.provider(id).source != source
-                || preferences::effective_source(id, source) != effective { continue; }
+                || !muse && preferences::effective_source(id, source) != effective { continue; }
             let Some(status) = st.iter_mut().find(|p| &p.id == id) else { continue };
             let embedded = effective == Source::Webview;
             let switched = status.from_webview != embedded;
@@ -872,7 +882,7 @@ fn fetch_usage(browser_only: bool) {
                 changed = true;
             }
             // An Automatic source can change when its embedded session signs out.
-            let cached_only = browser_only && !embedded && !switched;
+            let cached_only = browser_only && !embedded && !switched && !muse;
             let now = timefmt::now();
             changed |= apply_usage(status, effective, cached_only, result, now);
             let sync_error = if status.automatic_local_reading(source, now) { None } else { sync_error };
@@ -906,7 +916,7 @@ fn apply_usage(
             if browser_only && status.automatic_local_reading(source, now) {
                 return false;
             }
-            let from_browser = usage.sampled_at.is_some() && !matches!(source, Source::File | Source::Webview);
+            let from_browser = usage.sampled_at.is_some() && !matches!(source, Source::File | Source::Webview | Source::MuseApp);
             if from_browser && source == Source::Automatic
                 && status.updated_at.zip(usage.sampled_at).is_some_and(|(current, cached)| current > cached)
             {

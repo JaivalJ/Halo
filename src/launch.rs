@@ -128,7 +128,8 @@ pub fn run_provider(id: &str) {
     }
     let target = providers::all().iter().find(|p| p.id() == id).map(|p| p.open());
     if let Some(app) = target.and_then(|open| open.app_id).filter(|_| matches!(click, Click::Automatic | Click::Desktop)) {
-        if shell_open(&format!("shell:AppsFolder\\{app}"), None, true) { return; }
+        if (id != "muse" || desktop_registered(app))
+            && shell_open(&format!("shell:AppsFolder\\{app}"), None, true) { return; }
     }
     if click == Click::Desktop {
         message("Windows could not open the desktop app. Check that it is installed.");

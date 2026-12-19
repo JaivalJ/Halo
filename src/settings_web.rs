@@ -25,6 +25,7 @@ const UPDATE_LOCAL_SAMPLES: u8 = 2;
 pub const LOCAL_SAMPLE_APPS: [&str; 2] = ["claude", "codex"];
 static OPEN: Mutex<Option<Child>> = Mutex::new(None);
 static LOCAL_SAMPLE_TIMES: Mutex<[i64; 2]> = Mutex::new([0, 0]);
+static MUSE_PORT: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 static SIGNINS: LazyLock<Mutex<HashMap<String, SigninAttempt>>> = LazyLock::new(Default::default);
 
 struct SigninAttempt {
@@ -181,6 +182,7 @@ fn handle(mut stream: TcpStream, host: &str, prefix: &str, launch_apps: bool) ->
             Ok(input) if route == "api/webview-signin" => webview_signin(&input, launch_apps),
             Ok(input) if route == "api/webview-signout" => webview_signout(&input),
             Ok(input) if route == "api/startup" => update_startup(&input),
+            Ok(input) if route == "api/muse-app" && launch_apps => update_muse_app(&input),
             Ok(_) if route == "api/uninstall" => request_uninstall(launch_apps),
             _ => ("400 Bad Request", json!({"error":"Invalid settings request"})),
         };
@@ -229,6 +231,7 @@ fn revision(value: &Value) -> String {
 }
 
 fn state() -> Value {
+    muse_port(true);
     let prefs = Preferences::load().to_json();
     let catalog: Vec<_> = providers::all().into_iter().map(|p| {
         let sources: Vec<_> = preferences::sources(p.id()).iter().copied()
@@ -292,6 +295,14 @@ fn preview_sample(usage: &providers::Usage) -> Value {
     json!({"sampled_at": usage.sampled_at, "limits": limits})
 }
 
+fn muse_port(refresh: bool) -> bool {
+    let mut cache = MUSE_PORT.lock().unwrap();
+    if refresh || cache.is_none_or(|(checked, _)| checked.elapsed() >= Duration::from_secs(300)) {
+        *cache = Some((Instant::now(), crate::muse_app::reachable()));
+    }
+    cache.is_some_and(|(_, reachable)| reachable)
+}
+
 fn setup_state() -> Value {
     let connection = std::fs::read(crate::native_host::connection_path()).ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default();
@@ -306,7 +317,7 @@ fn setup_state() -> Value {
         use providers::Provider;
         let sample = match id {
             "gemini" => providers::gemini::Gemini.fetch(),
-            "muse" => providers::muse::Muse.fetch(),
+            "muse" => providers::muse::usage(Source::Browser),
             _ => providers::cached::web(id),
         };
         let timestamp = sample.as_ref().ok().and_then(|usage| usage.sampled_at);
@@ -317,7 +328,8 @@ fn setup_state() -> Value {
             }
             browser_preview.insert(id.into(), preview);
         }
-        let error = crate::sync_status::current(id).and_then(|error| {
+        let error = (if id == "muse" { providers::muse::sync_error(Source::Browser) }
+            else { crate::sync_status::current(id) }).and_then(|error| {
             apps.iter().find(|app| app.id() == id).map(|app| error.message(app.name()))
         });
         (id.to_string(), json!({"url":url, "sampled_at":timestamp, "sync_error":error}))
@@ -359,6 +371,12 @@ fn setup_state() -> Value {
         .collect();
     let update = prefs.check_for_updates.then(crate::updates::available).flatten()
         .map(|(label, url)| json!({"label": label, "url": url}));
+    let muse_sample = providers::muse::usage(Source::MuseApp).ok();
+    let muse_preview = muse_sample.as_ref().map(|usage| json!({"muse": preview_sample(usage)}));
+    let muse_error = providers::muse::sync_error(Source::MuseApp).map(|error| error.for_muse_app().message("Muse"));
+    let muse_enabled = crate::muse_app::enabled();
+    let muse_reachable = muse_port(false);
+    let muse_source = providers::muse::automatic_source(muse_enabled, muse_reachable);
     let mut webview = crate::webview::setup();
     let mut webview_preview = serde_json::Map::new();
     for (id, entry) in webview.as_object_mut().unwrap() {
@@ -382,7 +400,10 @@ fn setup_state() -> Value {
         "bundled_extension_version": manifest["version"].as_str(),
         "chrome_version": connection["version"], "checked_at": connection["checked_at"],
         "readings": readings, "cli": cli, "local_signins": local_signins, "api": api, "files": files, "update": update,
-        "preview": {"browser": browser_preview, "local": local_preview, "file": file_preview, "webview": webview_preview},
+        "preview": {"browser": browser_preview, "local": local_preview, "file": file_preview,
+            "webview": webview_preview, "muse-app": muse_preview},
+        "muse_app": {"enabled": muse_enabled, "reachable": muse_reachable, "automatic": muse_source.key(),
+            "sampled_at": muse_sample.and_then(|usage| usage.sampled_at), "sync_error": muse_error},
         "webview": webview,
     })
 }
@@ -437,6 +458,7 @@ fn request_uninstall(launch_apps: bool) -> (&'static str, Value) {
 
 fn check_usage(input: &Value, notify: bool) -> (&'static str, Value) {
     let id = input["id"].as_str().unwrap_or_default();
+    if id == "muse" { muse_port(true); }
     let prefs = Preferences::load();
     let source = preferences::effective_source(id, prefs.provider(id).source);
     let embedded = source == Source::Webview || input["source"] == "webview"
@@ -446,7 +468,8 @@ fn check_usage(input: &Value, notify: bool) -> (&'static str, Value) {
         if let Err(error) = crate::webview::check_usage(id) {
             return webview_error(error, "Halo could not start the usage check.");
         }
-    } else if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File)
+    } else if notify && prefs.enabled(id) && (matches!(source, Source::Local | Source::Api | Source::File | Source::MuseApp)
+        || id == "muse" && preferences::allows_muse_app(&prefs)
         || source == Source::Automatic && (cli_login(id).is_some_and(|(_, ready)| ready)
             || providers::accounts::has_key(id))) {
         notify_widget(crate::WM_APP_REFRESH, 1);
@@ -560,10 +583,21 @@ fn connect(input: &Value, launch_apps: bool) -> (&'static str, Value) {
             .map(|(command, _)| !launch_apps || crate::launch::setup_cli(command)),
         _ => None,
     };
-    if launch_apps && matches!(source, Source::Local | Source::Api | Source::File) && preferences == old {
+    if launch_apps && matches!(source, Source::Local | Source::Api | Source::File | Source::MuseApp) && preferences == old {
         notify_widget(crate::WM_APP_REFRESH, 1);
     }
     ("200 OK", json!({"revision":revision(&preferences), "preferences":preferences, "opened":opened}))
+}
+
+fn update_muse_app(input: &Value) -> (&'static str, Value) {
+    let Some(enabled) = input["enabled"].as_bool() else {
+        return ("400 Bad Request", json!({"error":"Choose whether to read from the Muse app."}));
+    };
+    if crate::muse_app::set_enabled(enabled).is_err() {
+        return ("500 Internal Server Error", json!({"error":"Windows could not change the Muse app setting."}));
+    }
+    notify_widget(crate::WM_APP_REFRESH, 1);
+    ("200 OK", json!({"enabled": crate::muse_app::enabled(), "reachable": muse_port(true)}))
 }
 
 fn update_startup(input: &Value) -> (&'static str, Value) {

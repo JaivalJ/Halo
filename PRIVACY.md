@@ -10,6 +10,8 @@ The Windows widget reads the usage sources you select. These can include local a
 
 If you choose **Sign in inside Halo** for Perplexity, Grok, Mistral Le Chat, or Cursor, Microsoft Edge WebView2 stores that provider’s session and site cookies in a dedicated profile under `%LOCALAPPDATA%\Halo\WebView2\<provider>`. WebView2 sends the session cookies to the provider when it checks sign-in and reads usage. Halo keeps the resulting usage limits, any reported plan name and reset times, and sync status on your PC. Your Edge, Chrome, and other apps’ profiles are separate.
 
+If you turn on **Read usage from the Muse app**, Halo uses Muse?s existing sign-in to read usage, reply status, and a short reply excerpt. Halo connects to the app?s WebView2 debug port at `127.0.0.1:9333`. The port allows other programs on this PC to control the Muse window. The switch adds or removes the `Muse.Root.exe` value in your Windows account?s WebView2 `AdditionalBrowserArguments` policy. Restart Muse after changing the setting.
+
 ## Network requests
 
 Halo sends usage requests only to providers you connect. When a provider needs credentials, Halo sends them only to the provider that issued them. If you turn on update checks in the **Widget** tab, Halo checks `api.github.com` at most once a day for the latest Halo release. That check sends no usage readings or provider credentials. Update checks are off by default and you can turn them off in the same tab.
@@ -22,7 +24,7 @@ On each start, including in portable mode, Halo registers itself as a Chrome nat
 
 ## Stop sync or delete data
 
-Disconnect a provider in Halo Settings to stop Halo’s usage requests. **Sign out** for an inside-Halo connection deletes that provider’s WebView2 session and its cached readings. Remove the extension at `chrome://extensions` to stop all extension sync. Uninstall from Windows **Installed apps** or the **Widget** tab in Halo Settings, and choose to delete Halo’s local data to remove preferences, saved readings, saved API keys, and the WebView2 folder. Use the **Widget** tab for portable copies, then delete the extracted folder.
+Disconnect a provider in Halo Settings to stop Halo’s usage requests. **Sign out** for an inside-Halo connection deletes that provider’s WebView2 session and its cached readings. Turn off **Read usage from the Muse app** and restart Muse to close its debug port. Do this before uninstalling if you enabled the setting. Remove the extension at `chrome://extensions` to stop all extension sync. Uninstall from Windows **Installed apps** or the **Widget** tab in Halo Settings, and choose to delete Halo’s local data to remove preferences, saved readings, saved API keys, and the WebView2 folder. Use the **Widget** tab for portable copies, then delete the extracted folder.
 
 ## Contact
 

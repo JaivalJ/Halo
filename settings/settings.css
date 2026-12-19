@@ -382,6 +382,8 @@ button.mini-pass:hover { background: #f7f9fc; }
 .switch::after { content: ""; position: absolute; width: 15px; height: 15px; inset: 3px auto auto 3px; background: var(--paper); border: 1px solid #7c8aa1; border-radius: 50%; }
 .switch:checked { background: var(--navy); border-color: var(--navy); }
 .switch:checked::after { left: auto; right: 3px; border-color: var(--navy); }
+.muse-app-control { margin-block: 10px; }
+.muse-app-label { display: flex; align-items: center; gap: 8px; }
 .uninstall-row { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--border); }
 
 .browse { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }

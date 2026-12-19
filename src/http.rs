@@ -123,6 +123,16 @@ fn direct_get(host: &str, path: &str, headers: &[(&str, &str)]) -> Result<String
 }
 
 fn request_get(host: &str, path: &str, headers: &[(&str, &str)], port: u16, flags: u32) -> Result<String, Error> {
+    read_get(request(host, port, path, flags, [10_000, 10_000, 15_000, 15_000])?, headers)
+}
+
+struct Request {
+    request: Handle,
+    _connection: Handle,
+    _session: Handle,
+}
+
+fn request(host: &str, port: u16, path: &str, flags: u32, timeouts: [i32; 4]) -> Result<Request, Error> {
     unsafe {
         let proxy = if flags == 0 { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY };
         let session = check(WinHttpOpen(
@@ -132,7 +142,7 @@ fn request_get(host: &str, path: &str, headers: &[(&str, &str)], port: u16, flag
             null(),
             0,
         ))?;
-        WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 15_000);
+        ok(WinHttpSetTimeouts(session.0, timeouts[0], timeouts[1], timeouts[2], timeouts[3]))?;
 
         let conn = check(WinHttpConnect(session.0, wide(host).as_ptr(), port, 0))?;
         let req = check(WinHttpOpenRequest(
@@ -151,6 +161,13 @@ fn request_get(host: &str, path: &str, headers: &[(&str, &str)], port: u16, flag
             std::mem::size_of_val(&redirect_policy) as u32,
         ))?;
 
+        Ok(Request { request: req, _connection: conn, _session: session })
+    }
+}
+
+fn read_get(request: Request, headers: &[(&str, &str)]) -> Result<String, Error> {
+    let req = &request.request;
+    unsafe {
         let header_text: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
         let header_w = wide(&header_text);
         ok(WinHttpSendRequest(req.0, header_w.as_ptr(), u32::MAX, null(), 0, 0, 0))?;
@@ -189,6 +206,69 @@ fn request_get(host: &str, path: &str, headers: &[(&str, &str)], port: u16, flag
         }
 
         String::from_utf8(body).map_err(|_| Error::Network)
+    }
+}
+
+pub fn loopback_get(port: u16, path: &str) -> Result<String, Error> {
+    read_get(request("127.0.0.1", port, path, 0, [1500; 4])?, &[])
+}
+
+pub struct WebSocket {
+    socket: Handle,
+    _request: Request,
+    message: Vec<u8>,
+}
+
+impl WebSocket {
+    pub fn connect(port: u16, path: &str) -> Result<Self, Error> {
+        let request = request("127.0.0.1", port, path, 0, [1500; 4])?;
+        let req = request.request.0;
+        unsafe {
+            ok(WinHttpSetOption(req, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, null(), 0))?;
+            ok(WinHttpSendRequest(req, null(), 0, null(), 0, 0, 0))?;
+            ok(WinHttpReceiveResponse(req, null_mut()))?;
+            let timeout = 300_000u32;
+            ok(WinHttpSetOption(req, WINHTTP_OPTION_RECEIVE_TIMEOUT, (&timeout as *const u32).cast(), 4))?;
+            let socket = check(WinHttpWebSocketCompleteUpgrade(req, 0))?;
+            Ok(Self { socket, _request: request, message: Vec::new() })
+        }
+    }
+
+    pub fn send(&self, value: &serde_json::Value) -> Result<(), Error> {
+        let bytes = value.to_string();
+        let code = unsafe { WinHttpWebSocketSend(self.socket.0, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+            bytes.as_ptr().cast(), bytes.len() as u32) };
+        if code == 0 { Ok(()) } else { Err(Error::Network) }
+    }
+
+    pub fn evaluate(&self, id: u64, context: &str, expression: &str) -> Result<(), Error> {
+        self.send(&serde_json::json!({"id":id, "method":"Runtime.evaluate",
+            "params":{"uniqueContextId":context, "expression":expression, "returnByValue":true}}))
+    }
+
+    pub fn receive(&mut self) -> Result<Option<serde_json::Value>, Error> {
+        let mut buffer = [0u8; 4096];
+        loop {
+            let mut read = 0;
+            let mut kind = 0;
+            let code = unsafe { WinHttpWebSocketReceive(self.socket.0, buffer.as_mut_ptr().cast(),
+                buffer.len() as u32, &mut read, &mut kind) };
+            if code == ERROR_WINHTTP_TIMEOUT { return Ok(None); }
+            if code != 0 || self.message.len() + read as usize > 64 * 1024 {
+                return Err(Error::Network);
+            }
+            match kind {
+                WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE | WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE => {
+                    self.message.extend_from_slice(&buffer[..read as usize]);
+                    if kind == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE {
+                        let message = serde_json::from_slice(&self.message).map_err(|_| Error::Network);
+                        self.message.clear();
+                        return message.map(Some);
+                    }
+                }
+                _ => return Err(Error::Network),
+            }
+        }
     }
 }
 
