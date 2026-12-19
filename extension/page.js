@@ -6,13 +6,17 @@
 // once with Muse's own Ctrl+, shortcut, but only while the Muse window is in the background,
 // so it never flashes in front of you.
 (() => {
-  const lifecycle = new AbortController();
+  const desktop = typeof haloMuseConnection === "undefined" ? null : haloMuseConnection;
+  const lifecycle = desktop?.lifecycle ?? new AbortController();
+  const deliver = desktop?.send ?? (message => window.postMessage(message, location.origin));
   const { signal } = lifecycle;
-  window.addEventListener("message", (event) => {
-    if (event.source === window && event.origin === location.origin && event.data?.__halo === "muse-disconnect") {
-      lifecycle.abort();
-    }
-  }, { signal });
+  if (!desktop) {
+    window.addEventListener("message", (event) => {
+      if (event.source === window && event.origin === location.origin && event.data?.__halo === "muse-disconnect") {
+        lifecycle.abort();
+      }
+    }, { signal });
+  }
 
   const EVERY_MS = 5 * 60 * 1000;
   let client = null;
@@ -57,23 +61,20 @@
     const total = Number(d.topupTotal);
     const balance = Number(d.topupBalance);
     const left = /\(([^)]*?)\s+left\)/.exec(d.topupRowValueLabel || "");
-    window.postMessage(
-      {
-        __halo: "muse",
-        usage: {
-          plan: d.tier && d.tier.name ? String(d.tier.name).replace(/^Muse\s+/, "") : null,
-          weekly_used_percent: d.usage.percentUsed,
-          weekly_resets_at: d.usage.resetsAt,
-          extra_used_percent: total > 0 ? Math.round((1 - balance / total) * 1000) / 10 : null,
-          extra_left: left ? left[1] : null,
-        },
+    deliver({
+      __halo: "muse",
+      usage: {
+        plan: d.tier && d.tier.name ? String(d.tier.name).replace(/^Muse\s+/, "") : null,
+        weekly_used_percent: d.usage.percentUsed,
+        weekly_resets_at: d.usage.resetsAt,
+        extra_used_percent: total > 0 ? Math.round((1 - balance / total) * 1000) / 10 : null,
+        extra_left: left ? left[1] : null,
       },
-      location.origin
-    );
+    });
   }
 
   function syncError(error, detail) {
-    if (!signal.aborted) window.postMessage({ __halo: "muse-sync-error", error, detail }, location.origin);
+    if (!signal.aborted) deliver({ __halo: "muse-sync-error", error, detail });
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -84,14 +85,18 @@
   };
 
   async function primeViaSettings(c) {
-    if (primed || document.visibilityState !== "hidden") return;
+    // In the Muse app the window is rarely "hidden" (only when minimized), so there it is enough
+    // that you're working in another window.
+    const away = document.visibilityState === "hidden" || (desktop && !document.hasFocus());
+    if (primed || !away) return;
     primed = true;
     pressKey(",", { ctrlKey: true });
     for (let i = 0; i < 50 && !fetcher && !signal.aborted; i++) {
       c.getQueryCache().getAll().forEach(remember);
       await sleep(100);
     }
-    for (let i = 0; i < 5 && document.querySelector('[role="dialog"]'); i++) {
+    for (let i = 0; i < 5 && !signal.aborted && (document.visibilityState === "hidden" || (desktop && !document.hasFocus()))
+        && document.querySelector('[role="dialog"]'); i++) {
       pressKey("Escape");
       await sleep(300);
     }
@@ -139,6 +144,9 @@
   document.addEventListener("visibilitychange", () => {
     if (!fetcher) tick();
   }, { signal });
+  if (desktop) window.addEventListener("blur", () => {
+    if (!fetcher) tick();
+  }, { signal });
   signal.addEventListener("abort", () => {
     clearInterval(boot);
     clearInterval(poll);
@@ -171,7 +179,7 @@
   let chatTimer;
 
   const post = (chat_event, label) =>
-    window.postMessage({ __halo: "muse-chat", chat_event, label: label || "" }, location.origin);
+    deliver({ __halo: "muse-chat", chat_event, label: label || "" });
 
   function scheduleChat(delay = 150) {
     if (chatTimer !== undefined || signal.aborted) return;
