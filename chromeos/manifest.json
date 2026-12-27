@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Ringlet",
+  "version": "1.0.0",
+  "description": "See how much of your AI plans you have left, and when they reset. Floats on top of your Chromebook desktop.",
+  "minimum_chrome_version": "120",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "panel.html?popup", "default_title": "Ringlet" },
+  "side_panel": { "default_path": "panel.html" },
+  "options_ui": { "page": "settings.html", "open_in_tab": true },
+  "permissions": ["storage", "alarms", "notifications", "scripting", "sidePanel"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+U" }, "description": "Show Ringlet" },
+    "float": { "description": "Open the floating widget" }
+  }
+}

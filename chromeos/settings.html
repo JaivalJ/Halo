@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ringlet settings</title>
+<link rel="stylesheet" href="view.css"><link rel="stylesheet" href="page.css"></head>
+<body><main class="settings">
+<header><img src="icons/128.png" alt=""><h1>Ringlet</h1></header>
+<p>Connect the AI apps you’re signed in to in this browser. Chrome asks you to allow each site, and Ringlet reads only your usage numbers from it.</p>
+
+<section id="yours" hidden><h2>On your widget</h2><div class="group" id="mine"></div></section>
+<h2>Add an app</h2><div class="group" id="sites"></div>
+<h2>Developer accounts</h2>
+<p>These need an API key. Keys stay in this Chrome profile and go only to the provider that issued them. Chrome doesn’t encrypt extension storage separately, so choose a read-only key where you can.</p>
+<div class="group" id="apis"></div>
+<h2>Shortcut</h2>
+<p>Add any other site as a button on the widget. It won’t show usage.</p>
+<div class="group"><form class="row plain" id="custom"><div class="checks">
+<input type="text" name="name" placeholder="Name" aria-label="Name" maxlength="30" required>
+<input type="url" name="url" placeholder="https://example.com" aria-label="Address" pattern="https?://.+" required></div>
+<button class="btn">Add shortcut</button></form></div>
+
+<h2>Widget</h2>
+<div class="group">
+<div class="row plain"><div class="about"><strong>Floating window</strong><span>Stays above your other windows. <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>U</kbd> opens the quick view.</span></div><button class="btn main" id="float">Open</button></div>
+<label class="row plain"><span class="about"><strong>Pill on every page</strong><span>Shows the rings at the edge of each web page. Chrome will ask for access to all sites. Ringlet doesn’t read those pages.</span></span><input type="checkbox" id="pill"></label>
+<div class="row plain" id="hidden" hidden><div class="about"><strong>Hidden sites</strong><span id="hidden-list"></span></div><button class="btn" id="unhide">Show on all</button></div>
+<label class="row plain"><span class="about"><strong>Numbers show</strong></span><select id="show"><option value="used">How much you’ve used</option><option value="left">How much is left</option></select></label>
+<label class="row plain"><span class="about"><strong>Rings show</strong></span><select id="focus"><option value="tightest">The limit closest to full</option><option value="session">5-hour limit</option><option value="weekly">Weekly limit</option></select></label>
+<div class="row plain"><div class="about"><strong>Alerts</strong><span>One notification at each level until the limit resets</span></div><div class="checks" id="alerts"></div></div>
+</div>
+<div class="sr" role="status" id="live"></div>
+</main><script src="core.js"></script><script src="view.js"></script><script src="settings.js"></script></body></html>

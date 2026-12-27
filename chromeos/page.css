@@ -1,0 +1,65 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--bg); color-scheme: light dark; }
+body { margin: 0; color: var(--ink); font: 14px/1.45 var(--font); }
+.btn { font: 600 13px/1 var(--font); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 14px; cursor: pointer; }
+.btn:hover { border-color: var(--soft); }
+.btn.main { background: var(--teal); border-color: var(--teal); color: var(--card); }
+.btn.quiet { background: none; border-color: transparent; color: var(--soft); }
+.btn.quiet:hover { color: var(--ink); border-color: var(--line); }
+.btn:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+/* Popup and side panel */
+.panel { display: flex; flex-direction: column; min-height: 100vh; }
+.panel.popup { width: 340px; min-height: 0; max-height: 590px; }
+.panel .cards { flex: 1; overflow-y: auto; scrollbar-width: thin; background: var(--card); align-content: start; }
+.panel nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-top: 1px solid var(--line); background: var(--bg); position: sticky; bottom: 0; }
+.panel nav .btn { padding: 9px 11px; }
+
+/* Floating window: short windows show tiles, taller ones show everything */
+.float { background: var(--card); min-height: 100vh; }
+.float .tiles { display: none; padding: 4px 8px; height: 100vh; align-items: center; overflow-x: auto; scrollbar-width: none; }
+@media (max-height: 150px) {
+  .float .tiles { display: flex; }
+  .float .cards { display: none; }
+}
+.pinbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--bg); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+.pinbar p { margin: 0; font-size: 12px; color: var(--soft); }
+.pinbar .btn { flex: none; }
+
+/* Settings */
+.settings { max-width: 720px; margin: 0 auto; padding: 40px 24px 80px; }
+.settings header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+.settings header img { width: 44px; height: 44px; }
+.settings h1 { font-size: 26px; line-height: 1.2; margin: 0; }
+.settings h2 { font-size: 18px; margin: 40px 0 4px; }
+.settings p { margin: 0 0 12px; color: var(--soft); max-width: 62ch; }
+.group { background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin-top: 12px; }
+.row { display: grid; grid-template-columns: 32px 1fr auto; gap: 4px 14px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; }
+.row.plain { grid-template-columns: 1fr auto; }
+.row .logo { width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 1px solid var(--line); display: grid; place-items: center; font-weight: 700; color: #18202b; }
+.row .logo img { width: 20px; height: 20px; }
+.row .about strong { display: block; font-size: 15px; font-weight: 600; }
+.row .about span { font-size: 13px; color: var(--soft); }
+.row .about span.good { color: var(--teal); }
+.row .about span.bad { color: var(--high); }
+.row .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; align-items: center; }
+.row .icon { padding: 9px 10px; }
+.row form, .row .more { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+.row .more { font-size: 13px; }
+input[type=text], input[type=url], input[type=password], select { font: 14px var(--font); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+input[type=password], input[type=url] { flex: 1 1 220px; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--teal); }
+.checks { display: flex; flex-wrap: wrap; gap: 14px; }
+.checks label { display: flex; gap: 6px; align-items: center; }
+.settings a { color: var(--teal); }
+kbd { font: 600 12px var(--font); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; background: var(--bg); color: var(--ink); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 560px) {
+  .settings { padding: 24px 12px 60px; }
+  .row { grid-template-columns: 32px 1fr; }
+  .row .acts { grid-column: 2; justify-content: flex-start; }
+  .row form, .row .more { grid-column: 1 / -1; }
+}
